@@ -1,0 +1,79 @@
+rules:
+  - id: nrc-ml-torch-load-missing-weights-only
+    message: "torch.load should set weights_only=True for safer deserialization."
+    severity: WARNING
+    languages: [python]
+    patterns:
+      - pattern: torch.load(...)
+      - pattern-not: torch.load(..., weights_only=True, ...)
+
+  - id: nrc-ml-state-dict-save-under-compile-risk
+    message: "Saving model.state_dict() directly can preserve _orig_mod prefixes when torch.compile is active."
+    severity: WARNING
+    languages: [python]
+    pattern: |
+      torch.save({"model": $MODEL.state_dict(), ...}, ...)
+
+  - id: nrc-ml-autocast-cuda-usage
+    message: "autocast(device_type='cuda') should be guarded by explicit CUDA availability checks."
+    severity: INFO
+    languages: [python]
+    pattern-either:
+      - pattern: torch.autocast(device_type="cuda", ...)
+      - pattern: torch.autocast("cuda", ...)
+
+  - id: nrc-ml-pad-eos-label-mask-risk
+    message: "Masking labels by pad_token_id is risky when pad_token_id == eos_token_id."
+    severity: WARNING
+    languages: [python]
+    patterns:
+      - pattern-either:
+          - pattern: $LABELS[$LABELS == $PAD] = -100
+          - pattern: $LABELS = torch.where($LABELS == $PAD, -100, $LABELS)
+      - pattern-inside: |
+          ...
+          $PAD = $TOKENIZER.pad_token_id
+          ...
+          $EOS = $TOKENIZER.eos_token_id
+          ...
+
+  - id: nrc-ml-chat-template-missing-tokenize
+    message: "apply_chat_template should pass tokenize=True in training data paths."
+    severity: WARNING
+    languages: [python]
+    patterns:
+      - pattern: $TOKENIZER.apply_chat_template(...)
+      - pattern-not: $TOKENIZER.apply_chat_template(..., tokenize=True, ...)
+
+  - id: nrc-ml-torch-save-without-explicit-mkdir
+    message: "Ensure output directory exists before torch.save to avoid save-time failures."
+    severity: INFO
+    languages: [python]
+    pattern: torch.save(..., $PATH)
+
+  - id: nrc-ml-load-state-dict-strict-false
+    message: "load_state_dict(..., strict=False) can hide mismatched or missing parameters."
+    severity: WARNING
+    languages: [python]
+    pattern: $MODEL.load_state_dict(..., strict=False, ...)
+
+  - id: nrc-ml-grad-scaler-without-finite-loss-guard
+    message: "GradScaler usage should be paired with explicit finite-loss checks in training loops."
+    severity: INFO
+    languages: [python]
+    patterns:
+      - pattern: $SCALER.scale($LOSS).backward()
+
+  - id: nrc-ml-use-cache-true-in-training
+    message: "use_cache should be disabled during gradient-checkpointed training."
+    severity: WARNING
+    languages: [python]
+    pattern-either:
+      - pattern: $MODEL.config.use_cache = True
+      - pattern: use_cache=True
+
+  - id: nrc-ml-checkpoint-path-fstring-risk
+    message: "Checkpoint file naming should be centralized and validated to avoid accidental path drift."
+    severity: INFO
+    languages: [python]
+    pattern: $OUT / f"..."
