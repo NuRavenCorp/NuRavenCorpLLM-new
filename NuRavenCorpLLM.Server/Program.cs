@@ -72,7 +72,10 @@ builder.Services.AddCors(options =>
                 "http://localhost:5173",
                 "http://127.0.0.1:5173",
                 "https://wise-ravens.com",
-                "https://www.wise-ravens.com")
+                "https://www.wise-ravens.com",
+                "https://wiseravenstream.com",
+                "https://www.wiseravenstream.com",
+                "https://wiseravenstream-7gnwq.ondigitalocean.app")
             .AllowAnyHeader()
             .AllowAnyMethod()
             .AllowCredentials());

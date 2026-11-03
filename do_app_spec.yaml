@@ -1,0 +1,110 @@
+alerts:
+- rule: DEPLOYMENT_FAILED
+- rule: DOMAIN_FAILED
+domains:
+- domain: wise-ravens.com
+  type: PRIMARY
+  zone: wise-ravens.com
+- domain: www.wise-ravens.com
+  type: ALIAS
+  zone: wise-ravens.com
+features:
+- buildpack-stack=ubuntu-22
+ingress:
+  rules:
+  - component:
+      name: nuravencorpllm-api
+    match:
+      path:
+        prefix: /api
+  - component:
+      name: nuravencorpllm-api
+    match:
+      path:
+        prefix: /hubs
+  - component:
+      name: nuravencorpllm-client
+    match:
+      path:
+        prefix: /
+name: nuravencorpllm
+region: nyc
+services:
+- dockerfile_path: NuRavenCorpLLM.Server/Dockerfile
+  envs:
+  - key: ASPNETCORE_URLS
+    scope: RUN_TIME
+    value: http://+:8080
+  - key: ASPNETCORE_ENVIRONMENT
+    scope: RUN_TIME
+    value: Production
+  - key: ConnectionStrings__DatabaseConnection
+    scope: RUN_TIME
+    type: SECRET
+    value: ${DATABASE_URL}
+  - key: Authentication__Jwt__Key
+    scope: RUN_TIME
+    type: SECRET
+    value: ${NURAVENCORPLLM_JWT_KEY}
+  - key: Authentication__Jwt__Issuer
+    scope: RUN_TIME
+    value: NuRavenCorpLLM
+  - key: Authentication__Jwt__Audience
+    scope: RUN_TIME
+    value: NuRavenCorpLLM.Client
+  - key: Authentication__Jwt__ExpiresMinutes
+    scope: RUN_TIME
+    value: "1440"
+  - key: BootstrapLogin__AdminEmail
+    scope: RUN_TIME
+    type: SECRET
+    value: ${NURAVENCORPLLM_ADMIN_EMAIL}
+  - key: BootstrapLogin__AdminPassword
+    scope: RUN_TIME
+    type: SECRET
+    value: ${NURAVENCORPLLM_ADMIN_PASSWORD}
+  - key: OpenAI__ApiKey
+    scope: RUN_TIME
+    type: SECRET
+    value: ${OPENAI_API_KEY}
+  - key: OpenAI__Model
+    scope: RUN_TIME
+    value: gpt-4o-mini
+  - key: OpenAI__EmbeddingModel
+    scope: RUN_TIME
+    value: text-embedding-3-small
+  - key: FolderKnowledge__RootPath
+    scope: RUN_TIME
+    value: /data/sites
+  - key: FolderKnowledge__IncludeSubdirectories
+    scope: RUN_TIME
+    value: "true"
+  - key: FolderKnowledge__ScanIntervalMinutes
+    scope: RUN_TIME
+    value: "15"
+  github:
+    branch: main
+    deploy_on_push: true
+    repo: NuRavenCorp/NuRavenCorpLLM
+  health_check:
+    http_path: /api/health
+    initial_delay_seconds: 20
+    period_seconds: 10
+    timeout_seconds: 5
+    failure_threshold: 5
+  http_port: 8080
+  instance_count: 1
+  instance_size_slug: basic-s
+  name: nuravencorpllm-api
+  run_command: dotnet NuRavenCorpLLM.Server.dll
+  source_dir: NuRavenCorpLLM.Server
+static_sites:
+- build_command: npm ci && npm run build
+  catchall_document: index.html
+  github:
+    branch: main
+    deploy_on_push: true
+    repo: NuRavenCorp/NuRavenCorpLLM
+  name: nuravencorpllm-client
+  output_dir: dist
+  source_dir: nuravencorpllm.client
