@@ -113,6 +113,10 @@ builder.Services.AddDbContext<ApplicationDbContext>(options =>
         ?? NonEmpty(Environment.GetEnvironmentVariable("DATABASE_URL"))
         ?? "Host=localhost;Database=NuRavenCorpLLM;Username=postgres;Password=postgres";
 
+    // DO App Platform may wrap values in single-quotes in the YAML spec;
+    // strip them defensively.
+    connectionString = connectionString.Trim('\'', '"');
+
     // UseNpgsql(string) doesn't parse postgresql:// URIs in Npgsql v9+;
     // NpgsqlDataSource.Create() handles both URI and key=value formats.
     var dataSource = NpgsqlDataSource.Create(connectionString);
