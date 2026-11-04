@@ -47,7 +47,8 @@ export default defineConfig({
     plugins: [plugin()],
     resolve: {
         alias: {
-            '@': fileURLToPath(new URL('./src', import.meta.url))
+            '@': fileURLToPath(new URL('./src', import.meta.url)),
+            '@frontend': fileURLToPath(new URL('../frontend/src', import.meta.url))
         }
     },
     server: {

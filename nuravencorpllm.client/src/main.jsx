@@ -3,10 +3,10 @@ import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'react-hot-toast';
-import App from '../../frontend/src/App';
-import { AuthProvider } from '../../frontend/src/contexts/AuthContext';
-import { ThemeProvider } from '../../frontend/src/contexts/ThemeContext';
-import '../../frontend/src/styles/global.css';
+import App from '@frontend/App';
+import { AuthProvider } from '@frontend/contexts/AuthContext';
+import { ThemeProvider } from '@frontend/contexts/ThemeContext';
+import '@frontend/styles/global.css';
 
 const queryClient = new QueryClient({
   defaultOptions: {
