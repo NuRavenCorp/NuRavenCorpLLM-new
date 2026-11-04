@@ -161,6 +161,32 @@ public class AssistantController : ControllerBase
         });
     }
 
+    [HttpPost("knowledge/search")]
+    public async Task<IActionResult> SearchKnowledge(
+        [FromBody] SearchKnowledgeDto dto,
+        [FromServices] IRagRetriever ragRetriever,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(dto.Query))
+        {
+            return BadRequest(new { message = "Query is required." });
+        }
+
+        var topK = Math.Clamp(dto.TopK ?? 8, 1, 20);
+        var minScore = Math.Clamp(dto.MinScore ?? 0.0, 0.0, 1.0);
+        var hits = await ragRetriever.RetrieveAsync(dto.Query.Trim(), topK, minScore, ct);
+
+        return Ok(hits.Select(h => new
+        {
+            h.Id,
+            h.Title,
+            h.Content,
+            h.Source,
+            h.SourceUrl,
+            h.Score
+        }));
+    }
+
     [HttpPost("training/commence")]
     public async Task<IActionResult> CommenceTraining(
         [FromBody] CommenceTrainingDto? dto,
@@ -287,6 +313,7 @@ public class AssistantController : ControllerBase
         string? Category,
         string[]? Tags,
         string? Note);
+    public record SearchKnowledgeDto(string Query, int? TopK, double? MinScore);
     public record CommenceTrainingDto(int LookbackDays = 30, int CurateBatchSize = 100, string? OutputDirectory = null);
     public record ConversationDto(
         Guid Id,

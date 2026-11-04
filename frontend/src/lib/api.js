@@ -32,7 +32,7 @@ api.interceptors.response.use(
 export const endpoints = {
   clients: '/clients',
   conversations: '/assistant/conversations',
-  knowledge: '/knowledge',
+  knowledge: '/assistant/knowledge',
   ingestion: '/ingestion',
   craft: '/craft',
   models: '/models',
