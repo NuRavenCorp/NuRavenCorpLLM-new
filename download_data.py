@@ -60,4 +60,4 @@ def download_fineweb_sample(max_mb: int = 500):
 
 
 if __name__ == "__main__":
-    download_fineweb_sample(max_mb=50)
+    download_fineweb_sample(max_mb=500)
