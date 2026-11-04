@@ -48,23 +48,34 @@ public class AssistantController : ControllerBase
             userId,
             dto.Title,
             Enum.TryParse<AssistantPersona>(dto.Persona, true, out var p) ? p : AssistantPersona.Default);
-        return Ok(conv);
+        return Ok(ToConversationDto(conv));
     }
 
     [HttpGet("conversations")]
-    public async Task<IActionResult> List() =>
-        Ok(await _convRepo.GetByUserAsync(User.GetUserId()));
+    public async Task<IActionResult> List()
+    {
+        var conversations = await _convRepo.GetByUserAsync(User.GetUserId());
+        return Ok(conversations.Select(ToConversationDto));
+    }
 
     [HttpGet("conversations/{id:guid}")]
-    public async Task<IActionResult> Get(Guid id) =>
-        Ok(await _convRepo.GetWithMessagesAsync(id));
+    public async Task<IActionResult> Get(Guid id)
+    {
+        var conversation = await _convRepo.GetWithMessagesAsync(id);
+        if (conversation is null)
+        {
+            return NotFound(new { message = "Conversation not found." });
+        }
+
+        return Ok(ToConversationDto(conversation));
+    }
 
     [HttpPost("conversations/{id:guid}/messages")]
     public async Task<IActionResult> Send(Guid id, [FromBody] SendMessageDto dto)
     {
         var userId = User.GetUserId();
         var msg = await _orchestrator.SendAsync(id, userId, dto.Text, dto.IsVoice);
-        return Ok(msg);
+        return Ok(ToMessageDto(msg));
     }
 
     [HttpPost("audio/transcribe")]
@@ -95,7 +106,7 @@ public class AssistantController : ControllerBase
 
     [HttpGet("messages/{messageId:guid}")]
     public async Task<IActionResult> GetMessage(Guid messageId) =>
-        Ok(await _msgRepo.GetByIdAsync(messageId));
+        Ok((await _msgRepo.GetByIdAsync(messageId)) is { } message ? ToMessageDto(message) : null);
 
     [HttpPost("knowledge/ingest")]
     public async Task<IActionResult> IngestKnowledge([FromBody] IngestKnowledgeDto dto, CancellationToken ct)
@@ -217,6 +228,53 @@ public class AssistantController : ControllerBase
         return Convert.ToHexString(sha.ComputeHash(Encoding.UTF8.GetBytes(value)));
     }
 
+    private static ConversationDto ToConversationDto(AssistantConversation conversation)
+        => new(
+            conversation.Id,
+            conversation.UserId,
+            conversation.Title,
+            (int)conversation.Channel,
+            (int)conversation.Persona,
+            conversation.IsVoiceEnabled,
+            conversation.IsWebGroundingEnabled,
+            conversation.IsLearningEnabled,
+            conversation.VoiceId,
+            conversation.SystemPromptOverride,
+            conversation.MessageCount,
+            conversation.TokenUsage,
+            conversation.LastMessageAt,
+            conversation.CreatedAt,
+            conversation.UpdatedAt,
+            conversation.IsDeleted,
+            conversation.DeletedAt,
+            conversation.Messages?
+                .Where(m => !m.IsDeleted)
+                .OrderBy(m => m.CreatedAt)
+                .Select(ToMessageDto)
+                .ToArray() ?? Array.Empty<MessageDto>());
+
+    private static MessageDto ToMessageDto(AssistantMessage message)
+        => new(
+            message.Id,
+            message.ConversationId,
+            message.UserId,
+            message.Role.ToString(),
+            message.Content,
+            message.AudioUrl,
+            message.AudioDurationMs,
+            message.Transcript,
+            message.PromptTokens,
+            message.CompletionTokens,
+            message.LatencyMs,
+            message.Citations,
+            message.ToolCalls,
+            message.Metadata,
+            message.Status.ToString(),
+            message.CreatedAt,
+            message.UpdatedAt,
+            message.IsDeleted,
+            message.DeletedAt);
+
     public record CreateConversationDto(string? Title, string? Persona);
     public record SendMessageDto(string Text, bool IsVoice = false);
     public record SpeakDto(string Text, string? VoiceId);
@@ -230,4 +288,43 @@ public class AssistantController : ControllerBase
         string[]? Tags,
         string? Note);
     public record CommenceTrainingDto(int LookbackDays = 30, int CurateBatchSize = 100, string? OutputDirectory = null);
+    public record ConversationDto(
+        Guid Id,
+        Guid UserId,
+        string Title,
+        int Channel,
+        int Persona,
+        bool IsVoiceEnabled,
+        bool IsWebGroundingEnabled,
+        bool IsLearningEnabled,
+        string? VoiceId,
+        string? SystemPromptOverride,
+        int MessageCount,
+        int TokenUsage,
+        DateTime LastMessageAt,
+        DateTime CreatedAt,
+        DateTime UpdatedAt,
+        bool IsDeleted,
+        DateTime? DeletedAt,
+        MessageDto[] Messages);
+    public record MessageDto(
+        Guid Id,
+        Guid ConversationId,
+        Guid? UserId,
+        string Role,
+        string Content,
+        string? AudioUrl,
+        int? AudioDurationMs,
+        string? Transcript,
+        int PromptTokens,
+        int CompletionTokens,
+        int LatencyMs,
+        JsonDocument? Citations,
+        JsonDocument? ToolCalls,
+        JsonDocument? Metadata,
+        string Status,
+        DateTime CreatedAt,
+        DateTime UpdatedAt,
+        bool IsDeleted,
+        DateTime? DeletedAt);
 }
