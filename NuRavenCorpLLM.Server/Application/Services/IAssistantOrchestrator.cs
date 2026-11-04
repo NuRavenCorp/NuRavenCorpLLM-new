@@ -33,7 +33,16 @@ public interface IAssistantOrchestrator
         int? rating, string? comment, string? corrected);
 }
 
-public record AssistantStreamEvent(string Type, string? Delta, AssistantMessage? Message, string? Error);
+public record AssistantStreamMessage(
+    Guid Id,
+    Guid ConversationId,
+    string Role,
+    string Content,
+    string Status,
+    DateTime CreatedAt,
+    DateTime UpdatedAt);
+
+public record AssistantStreamEvent(string Type, string? Delta, AssistantStreamMessage? Message, string? Error);
 
 public class AssistantOptions
 {
@@ -234,7 +243,7 @@ public class AssistantOrchestrator : IAssistantOrchestrator
             yield break;
         }
 
-        yield return new AssistantStreamEvent("user_ack", null, userMsg, null);
+        yield return new AssistantStreamEvent("user_ack", null, ToStreamMessage(userMsg), null);
 
         // Retrieval
         var ragHits = await _rag.RetrieveAsync(userText, _opts.RagTopK, _opts.RagMinScore, ct);
@@ -308,7 +317,7 @@ public class AssistantOrchestrator : IAssistantOrchestrator
             _ = Task.Run(() => _learning.ObserveAsync(conv, userMsg, assistantMsg, ragHits, webSnippets));
         }
 
-        yield return new AssistantStreamEvent("done", null, assistantMsg, null);
+        yield return new AssistantStreamEvent("done", null, ToStreamMessage(assistantMsg), null);
     }
 
     public async Task SubmitFeedbackAsync(Guid messageId, Guid userId,
@@ -338,4 +347,14 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         await _msgRepo.AddAsync(msg);
         return msg;
     }
+
+    private static AssistantStreamMessage ToStreamMessage(AssistantMessage message)
+        => new(
+            message.Id,
+            message.ConversationId,
+            message.Role.ToString(),
+            message.Content,
+            message.Status.ToString(),
+            message.CreatedAt,
+            message.UpdatedAt);
 }
