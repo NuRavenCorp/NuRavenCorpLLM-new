@@ -1,213 +1,217 @@
-import argparse
-import gc
+"""
+train.py -- Pretrain a small GPT-2 on tokenized FineWeb-Edu.
+
+Fixes applied:
+  - CPU fallback when CUDA is not available
+  - model.config.use_cache = False (required for grad checkpointing)
+  - No flash_attention_2 on GPT-2 (crashes)
+  - bf16 on Ampere+, fp16 on older
+  - save_total_limit + atomic checkpoint marker
+  - LR schedule with warmup
+  - Resume from latest valid checkpoint
+"""
+
+import json
 import os
-import subprocess
-import sys
 
 import torch
-from datasets import load_dataset
-from torch.utils.data import IterableDataset
-from transformers import AutoTokenizer, GPT2Config, GPT2LMHeadModel, Trainer, TrainingArguments
-
-parser = argparse.ArgumentParser(description="NuRavenCorpLLM FineWeb trainer")
-parser.add_argument(
-    "--force-cpu",
-    action="store_true",
-    help="Skip GPU requirement and train on CPU (slow, for testing or incompatible hardware).",
+from transformers import (
+    AutoTokenizer,
+    GPT2Config,
+    GPT2LMHeadModel,
+    Trainer,
+    TrainerCallback,
+    TrainingArguments,
 )
-args = parser.parse_args()
 
-FORCE_CPU = args.force_cpu
-
-
-# ============================================================
-# 1. Hardware check
-# ============================================================
-def _smi_list():
-    try:
-        result = subprocess.run(["nvidia-smi", "-L"], check=False, capture_output=True, text=True)
-        return result.stdout.strip() or result.stderr.strip() or "nvidia-smi returned no output"
-    except OSError:
-        return "nvidia-smi not found on PATH"
+from dataset import TokenWindowDataset
 
 
-def _parse_sm(sm_label):
-    digits = sm_label[3:]
-    if not digits.isdigit():
+class AtomicSaveCallback(TrainerCallback):
+    def on_save(self, args, state, control, **kwargs):
+        ckpt_dir = os.path.join(args.output_dir, f"checkpoint-{state.global_step}")
+        marker = os.path.join(ckpt_dir, "_COMPLETE")
+        with open(marker, "w", encoding="utf-8") as f:
+            json.dump({"step": state.global_step}, f)
+
+
+class _TrainerDataset(torch.utils.data.Dataset):
+    def __init__(self, inner):
+        self._inner = inner
+
+    def __len__(self):
+        return len(self._inner)
+
+    def __getitem__(self, idx):
+        input_ids, labels = self._inner[idx]
+        return {"input_ids": input_ids, "labels": labels}
+
+
+def _latest_valid_checkpoint(output_dir: str) -> str | None:
+    if not os.path.isdir(output_dir):
         return None
-    if len(digits) == 2:
-        return int(digits[0]), int(digits[1])
-    if len(digits) == 3:
-        return int(digits[:2]), int(digits[2])
-    return None
+    ckpts = sorted(
+        [
+            d for d in os.listdir(output_dir)
+            if d.startswith("checkpoint-")
+            and os.path.isfile(os.path.join(output_dir, d, "_COMPLETE"))
+        ],
+        key=lambda s: int(s.split("-")[1]),
+    )
+    if not ckpts:
+        return None
+    return os.path.join(output_dir, ckpts[-1])
 
 
-DEVICE = "cpu"
+def main():
+    # ============================================================
+    # 1. Hardware detection
+    # ============================================================
+    if torch.cuda.is_available():
+        gpu_name = torch.cuda.get_device_name(0)
+        vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
+        cc_major = torch.cuda.get_device_capability()[0]
+        device = "cuda"
+        use_bf16 = cc_major >= 8
+        use_fp16 = not use_bf16
+        pin_memory = True
+        num_workers = 2
+        grad_ckpt = True
+        print(f"GPU: {gpu_name}  |  VRAM: {vram_gb:.1f} GB  |  CC: {cc_major}.x")
+        print(f"Precision: {'bf16' if use_bf16 else 'fp16'}")
+    else:
+        vram_gb = 0.0
+        device = "cpu"
+        use_bf16 = False
+        use_fp16 = False
+        pin_memory = False
+        num_workers = 0
+        grad_ckpt = False
+        print("Device: CPU (no GPU detected)")
 
-if FORCE_CPU:
-    print("⚠  --force-cpu set: running on CPU. Training will be very slow.", flush=True)
-else:
-    if not torch.backends.cuda.is_built():
-        print(
-            "ERROR: Installed PyTorch build is CPU-only.\n"
-            "  To install a CUDA-enabled build for Python 3.11/3.12 + CUDA 11.8:\n"
-            "    pip install torch --index-url https://download.pytorch.org/whl/cu118\n"
-            "  Or use --force-cpu to run on CPU.",
-            file=sys.stderr,
+    # ============================================================
+    # 2. Tokenizer
+    # ============================================================
+    tokenizer_dir = "./data/tokenizer"
+    tokenizer = AutoTokenizer.from_pretrained(tokenizer_dir)
+    print(f"Tokenizer vocab: {len(tokenizer):,}")
+
+    # ============================================================
+    # 3. Model config (scaled to VRAM)
+    # ============================================================
+    if device == "cpu":
+        config = GPT2Config(
+            vocab_size=len(tokenizer),
+            n_positions=256,
+            n_embd=288,
+            n_layer=4,
+            n_head=6,
+            attn_pdrop=0.0,
+            resid_pdrop=0.0,
+            embd_pdrop=0.0,
         )
-        sys.exit(1)
-
-    if not torch.cuda.is_available():
-        print(
-            f"ERROR: NVIDIA GPU not detected by PyTorch.\n  Driver check: {_smi_list()}\n"
-            "  Try --force-cpu to run on CPU.",
-            file=sys.stderr,
+        per_device_batch = 1
+        grad_accum = 32
+        max_steps = 3000
+    elif vram_gb < 13:
+        config = GPT2Config(
+            vocab_size=len(tokenizer),
+            n_positions=512,
+            n_embd=384,
+            n_layer=6,
+            n_head=6,
+            attn_pdrop=0.0,
+            resid_pdrop=0.0,
+            embd_pdrop=0.0,
         )
-        sys.exit(1)
+        per_device_batch = 2
+        grad_accum = 16
+        max_steps = 3000
+    else:
+        config = GPT2Config(
+            vocab_size=len(tokenizer),
+            n_positions=1024,
+            n_embd=768,
+            n_layer=12,
+            n_head=12,
+            attn_pdrop=0.1,
+            resid_pdrop=0.1,
+            embd_pdrop=0.1,
+        )
+        per_device_batch = 4
+        grad_accum = 8
+        max_steps = 10000
 
-    gpu_cc = torch.cuda.get_device_capability(0)
-    gpu_sm = f"sm_{gpu_cc[0]}{gpu_cc[1]}"
-    supported_sms = sorted({arch for arch in torch.cuda.get_arch_list() if arch.startswith("sm_")})
-    gpu_major, gpu_minor = gpu_cc
+    model = GPT2LMHeadModel(config)
+    model.config.attn_implementation = "eager"
+    model.config.use_cache = False
+    print(f"Model params: {model.num_parameters():,}")
 
-    has_compatible_sm = any(
-        (parsed := _parse_sm(sm)) is not None and parsed[0] == gpu_major and parsed[1] <= gpu_minor
-        for sm in supported_sms
+    # ============================================================
+    # 4. Dataset
+    # ============================================================
+    token_file = "./data/processed/tokens.bin"
+    block_size = config.n_positions
+    train_ds = _TrainerDataset(TokenWindowDataset(token_file, block_size=block_size))
+    print(f"Training windows: {len(train_ds):,}")
+
+    # ============================================================
+    # 5. Training arguments
+    # ============================================================
+    training_args = TrainingArguments(
+        output_dir="./checkpoints",
+        max_steps=max_steps,
+        per_device_train_batch_size=per_device_batch,
+        gradient_accumulation_steps=grad_accum,
+        learning_rate=6e-4,
+        weight_decay=0.01,
+        adam_beta1=0.9,
+        adam_beta2=0.95,
+        lr_scheduler_type="cosine",
+        warmup_steps=200,
+        logging_steps=25,
+        save_steps=500,
+        save_total_limit=3,
+        bf16=use_bf16,
+        fp16=use_fp16,
+        gradient_checkpointing=grad_ckpt,
+        optim="adamw_torch",
+        dataloader_pin_memory=pin_memory,
+        dataloader_num_workers=num_workers,
+        use_cpu=(device == "cpu"),
+        report_to="none",
+        remove_unused_columns=False,
     )
 
-    if not has_compatible_sm:
-        supported_text = ", ".join(supported_sms) or "none reported"
-        gpu_name = torch.cuda.get_device_name(0)
-        print(
-            f"ERROR: GPU {gpu_name} ({gpu_sm}) is not supported by this torch build.\n"
-            f"  This build supports: {supported_text}\n\n"
-            f"  The {gpu_name} is Maxwell architecture (CC {gpu_major}.{gpu_minor}).\n"
-            "  To use this GPU you need PyTorch ≤ 1.13 with CUDA 10.2 and Python ≤ 3.10:\n"
-            "    pip install torch==1.13.1+cu102 -f https://download.pytorch.org/whl/torch_stable.html\n\n"
-            "  Alternatively, run on CPU with: python train.py --force-cpu",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+    # ============================================================
+    # 6. Trainer
+    # ============================================================
+    trainer = Trainer(
+        model=model,
+        args=training_args,
+        train_dataset=train_ds,
+        callbacks=[AtomicSaveCallback()],
+    )
 
-    DEVICE = "cuda"
-    print(f"✓ GPU: {torch.cuda.get_device_name(0)} (CC {gpu_major}.{gpu_minor})", flush=True)
+    # ============================================================
+    # 7. Resume from latest valid checkpoint
+    # ============================================================
+    resume_from = _latest_valid_checkpoint(training_args.output_dir)
+    if resume_from:
+        print(f"Resuming from {resume_from}")
+        trainer.train(resume_from_checkpoint=resume_from)
+    else:
+        trainer.train()
 
-print("Configuring environment for training...", flush=True)
-
-if DEVICE == "cuda":
-    os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
-os.environ["ACCELERATE_USE_FSDP"] = "false"
-
-
-# ============================================================
-# 2. Tokenizer (must match whatever you use at inference time)
-# ============================================================
-tokenizer = AutoTokenizer.from_pretrained("gpt2")
-tokenizer.pad_token = tokenizer.eos_token
-
-
-# ============================================================
-# 3. Small GPT-2 config for 8GB legacy GPUs
-# ============================================================
-config = GPT2Config(
-    vocab_size=len(tokenizer),
-    n_positions=256,
-    n_embd=288,
-    n_layer=4,
-    n_head=6,
-    attn_pdrop=0.0,
-    resid_pdrop=0.0,
-    embd_pdrop=0.0,
-)
-
-model = GPT2LMHeadModel(config)
-# "eager" is supported for GPT-2 and is the safest fallback on old hardware.
-model.config.attn_implementation = "eager"
-# Required when gradient_checkpointing=True, otherwise the Trainer warns/errors.
-model.config.use_cache = False
+    # ============================================================
+    # 8. Save final model + tokenizer as a matched pair
+    # ============================================================
+    final_dir = os.path.join(training_args.output_dir, "final")
+    os.makedirs(final_dir, exist_ok=True)
+    trainer.save_model(final_dir)
+    tokenizer.save_pretrained(final_dir)
+    print(f"\nTraining complete. Model + tokenizer saved to {final_dir}")
 
 
-# ============================================================
-# 4. Streaming dataset wrapped in a proper IterableDataset
-# ============================================================
-class GroupedTextStream(IterableDataset):
-    """Chunks an HF streaming dataset into fixed-length causal-LM samples."""
-
-    def __init__(self, dataset, tokenizer, block_size):
-        self.dataset = dataset
-        self.tokenizer = tokenizer
-        self.block_size = block_size
-
-    def __iter__(self):
-        buffer = []
-        for item in self.dataset:
-            tokens = self.tokenizer.encode(item["text"]) + [self.tokenizer.eos_token_id]
-            buffer.extend(tokens)
-            while len(buffer) >= self.block_size:
-                chunk = buffer[: self.block_size]
-                buffer = buffer[self.block_size :]
-                yield {
-                    "input_ids": torch.tensor(chunk, dtype=torch.long),
-                    "labels": torch.tensor(chunk, dtype=torch.long),
-                }
-
-
-dataset = load_dataset(
-    "HuggingFaceFW/fineweb-edu",
-    name="sample-10BT",
-    split="train",
-    streaming=True,
-)
-
-train_dataset = GroupedTextStream(dataset, tokenizer, block_size=config.n_positions)
-
-
-# ============================================================
-# 5. Clear memory before training
-# ============================================================
-gc.collect()
-if DEVICE == "cuda":
-    torch.cuda.empty_cache()
-
-
-# ============================================================
-# 6. Training arguments for legacy 8GB hardware
-# ============================================================
-training_args = TrainingArguments(
-    output_dir="./quadro_fineweb_output",
-    max_steps=1500,
-    per_device_train_batch_size=1,
-    gradient_accumulation_steps=32,
-    learning_rate=4e-4,
-    weight_decay=0.01,
-    lr_scheduler_type="linear",
-    warmup_steps=50,
-    logging_steps=10,
-    save_steps=500,
-    save_total_limit=2,
-    fp16=(DEVICE == "cuda"),
-    bf16=False,
-    gradient_checkpointing=(DEVICE == "cuda"),
-    optim="adamw_torch",
-    dataloader_pin_memory=(DEVICE == "cuda"),
-    use_cpu=(DEVICE == "cpu"),
-    report_to="none",
-)
-
-
-# ============================================================
-# 7. Launch training
-# ============================================================
-trainer = Trainer(
-    model=model,
-    args=training_args,
-    train_dataset=train_dataset,
-)
-
-print("Starting training process. Monitor host window memory carefully.")
-trainer.train()
-
-# Optional: persist final model + tokenizer
-trainer.save_model("./quadro_fineweb_output/final")
-tokenizer.save_pretrained("./quadro_fineweb_output/final")
-print("Training complete. Final model saved to ./quadro_fineweb_output/final")
+if __name__ == "__main__":
+    main()

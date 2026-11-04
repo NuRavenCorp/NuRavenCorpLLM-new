@@ -29,6 +29,15 @@ node_modules/
 *.pkl
 training_args.bin
 
+# Allow checkpoint artifacts to be committed (LFS will handle large binaries)
+!checkpoints/
+!checkpoints/**/
+!checkpoints/**/*.safetensors
+!checkpoints/**/*.bin
+!checkpoints/**/*.pt
+!checkpoints/**/*.pth
+!checkpoints/**/training_args.bin
+
 # LoRA / checkpoints (track adapter_config + adapter_model only)
 lora_output/
 lora_output_safe/
