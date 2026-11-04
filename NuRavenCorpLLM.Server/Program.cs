@@ -105,22 +105,38 @@ builder.Services.AddDbContext<ApplicationDbContext>(options =>
 {
     static string? NonEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
 
-    var connectionString =
+    // Convert postgresql:// URI -> Npgsql Host=;Port=;... key-value format.
+    // Some Npgsql versions do not accept URI format directly.
+    static string NormalizeCs(string s)
+    {
+        s = s.Trim('\'', '"').Trim();
+        if (!s.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase) &&
+            !s.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase))
+            return s;
+        var uri = new Uri(s);
+        var parts = uri.UserInfo.Split(':', 2);
+        var user = Uri.UnescapeDataString(parts[0]);
+        var pass = parts.Length > 1 ? Uri.UnescapeDataString(parts[1]) : "";
+        var db   = uri.AbsolutePath.TrimStart('/');
+        var ssl  = "Require";
+        foreach (var kv in uri.Query.TrimStart('?').Split('&'))
+        {
+            var p2 = kv.Split('=', 2);
+            if (p2.Length == 2 && p2[0].Equals("sslmode", StringComparison.OrdinalIgnoreCase))
+                ssl = p2[1] == "disable" ? "Disable" : "Require";
+        }
+        return $"Host={uri.Host};Port={uri.Port};Database={db};Username={user};Password={pass};SSL Mode={ssl};Trust Server Certificate=true;";
+    }
+
+    var raw =
         NonEmpty(builder.Configuration.GetConnectionString("DatabaseConnection"))
         ?? NonEmpty(builder.Configuration.GetConnectionString("DefaultConnection"))
         ?? NonEmpty(builder.Configuration["ConnectionStrings:DatabaseConnection"])
         ?? NonEmpty(builder.Configuration["ConnectionStrings:DefaultConnection"])
         ?? NonEmpty(Environment.GetEnvironmentVariable("DATABASE_URL"))
-        ?? "Host=localhost;Database=NuRavenCorpLLM;Username=postgres;Password=postgres";
+        ?? "Host=localhost;Port=5432;Database=NuRavenCorpLLM;Username=postgres;Password=postgres";
 
-    // DO App Platform may wrap values in single-quotes in the YAML spec;
-    // strip them defensively.
-    connectionString = connectionString.Trim('\'', '"');
-
-    // UseNpgsql(string) doesn't parse postgresql:// URIs in Npgsql v9+;
-    // NpgsqlDataSource.Create() handles both URI and key=value formats.
-    var dataSource = NpgsqlDataSource.Create(connectionString);
-    options.UseNpgsql(dataSource);
+    options.UseNpgsql(NormalizeCs(raw));
 });
 
 builder.Services.AddSingleton<IDataQueryRepository, InMemoryDataQueryRepository>();
