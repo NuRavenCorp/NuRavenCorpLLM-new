@@ -85,6 +85,37 @@ def prepare_tokens(
     return output_path
 
 
+def split_tokens(
+    full_path: str = OUTPUT_PATH,
+    val_fraction: float = 0.1,
+    train_path: str | None = None,
+    val_path: str | None = None,
+) -> tuple[str, str]:
+    """
+    Split a flat token binary into train.bin (1 - val_fraction) and val.bin
+    (val_fraction).  The split is a clean suffix cut — val tokens come from
+    the end so no document is shared between splits.
+    """
+    processed_dir = os.path.dirname(full_path)
+    train_path = train_path or os.path.join(processed_dir, "train.bin")
+    val_path = val_path or os.path.join(processed_dir, "val.bin")
+
+    tokens = np.fromfile(full_path, dtype=np.uint16)
+    n_val = int(len(tokens) * val_fraction)
+    n_train = len(tokens) - n_val
+
+    train_tokens = tokens[:n_train]
+    val_tokens = tokens[n_train:]
+
+    train_tokens.tofile(train_path)
+    val_tokens.tofile(val_path)
+
+    print(f"\nSplit: {n_train:,} train tokens -> {train_path}")
+    print(f"       {n_val:,} val tokens   -> {val_path}")
+    print(f"       ({(1-val_fraction)*100:.0f}% / {val_fraction*100:.0f}%)")
+    return train_path, val_path
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Tokenize corpus into flat binary token file.")
     parser.add_argument("--text-path", default=TEXT_PATH, help="Input corpus text path.")
@@ -96,11 +127,18 @@ if __name__ == "__main__":
         default=None,
         help="Optional EOS token id override. Defaults to tokenizer.eos_token_id.",
     )
+    parser.add_argument(
+        "--val-fraction",
+        type=float,
+        default=0.1,
+        help="Fraction of tokens to hold out as validation split (default: 0.1).",
+    )
     args = parser.parse_args()
 
-    prepare_tokens(
+    out = prepare_tokens(
         text_path=args.text_path,
         tokenizer_dir=args.tokenizer_dir,
         output_path=args.output_path,
         eos_token_id=args.eos_token_id,
     )
+    split_tokens(full_path=out, val_fraction=args.val_fraction)

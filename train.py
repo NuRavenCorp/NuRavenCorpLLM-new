@@ -148,16 +148,45 @@ def main():
     print(f"Model params: {model.num_parameters():,}")
 
     # ============================================================
-    # 4. Dataset
+    # 4. Dataset  (prefer train/val split; fall back to full tokens.bin)
     # ============================================================
-    token_file = "./data/processed/tokens.bin"
+    processed_dir = "./data/processed"
+    train_bin = os.path.join(processed_dir, "train.bin")
+    val_bin = os.path.join(processed_dir, "val.bin")
+    full_bin = os.path.join(processed_dir, "tokens.bin")
+
     block_size = config.n_positions
-    train_ds = _TrainerDataset(TokenWindowDataset(token_file, block_size=block_size))
-    print(f"Training windows: {len(train_ds):,}")
+
+    if os.path.isfile(train_bin):
+        train_ds = _TrainerDataset(TokenWindowDataset(train_bin, block_size=block_size))
+        val_ds = _TrainerDataset(TokenWindowDataset(val_bin, block_size=block_size)) \
+            if os.path.isfile(val_bin) else None
+        print(f"Train windows : {len(train_ds):,}  (from train.bin)")
+        if val_ds:
+            print(f"Val windows   : {len(val_ds):,}  (from val.bin)")
+    else:
+        train_ds = _TrainerDataset(TokenWindowDataset(full_bin, block_size=block_size))
+        val_ds = None
+        print(f"Training windows: {len(train_ds):,}  (from tokens.bin — no split found)")
+        print("  Tip: run prepare_tokens.py to generate train.bin / val.bin splits.")
 
     # ============================================================
     # 5. Training arguments
     # ============================================================
+    # Expected untrained baseline loss: ln(vocab_size).
+    # vocab=16384 → ln(16384) ≈ 9.70  |  vocab=8192 → ln(8192) ≈ 9.01
+    # If the first logged loss is well below this, check for label leakage.
+    import math
+    baseline = math.log(len(tokenizer))
+    print(f"Expected untrained loss baseline: {baseline:.2f}  (ln({len(tokenizer):,}))")
+
+    eval_steps = max(50, max_steps // 20)  # ~20 evals across the run
+    if val_ds:
+        max_eval_windows = 8_192
+        if len(val_ds) > max_eval_windows:
+            val_ds = torch.utils.data.Subset(val_ds, range(max_eval_windows))
+            print(f"Eval windows  : {len(val_ds):,}  (capped subset for faster eval)")
+
     training_args = TrainingArguments(
         output_dir="./checkpoints",
         max_steps=max_steps,
@@ -167,11 +196,16 @@ def main():
         weight_decay=0.01,
         adam_beta1=0.9,
         adam_beta2=0.95,
+        max_grad_norm=1.0,
         lr_scheduler_type="cosine",
         warmup_steps=200,
         logging_steps=25,
         save_steps=500,
         save_total_limit=3,
+        eval_strategy="steps" if val_ds else "no",
+        eval_steps=eval_steps if val_ds else None,
+        load_best_model_at_end=bool(val_ds),
+        metric_for_best_model="eval_loss" if val_ds else None,
         bf16=use_bf16,
         fp16=use_fp16,
         gradient_checkpointing=grad_ckpt,
@@ -190,6 +224,7 @@ def main():
         model=model,
         args=training_args,
         train_dataset=train_ds,
+        eval_dataset=val_ds,
         callbacks=[AtomicSaveCallback()],
     )
 
