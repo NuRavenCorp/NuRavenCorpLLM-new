@@ -76,3 +76,7 @@ eval/reports/eval-report-*.json
 # OS
 .DS_Store
 Thumbs.db
+
+# Large training data files (regenerate with download_data.py / prepare_tokens.py)
+data/raw/
+data/processed/
