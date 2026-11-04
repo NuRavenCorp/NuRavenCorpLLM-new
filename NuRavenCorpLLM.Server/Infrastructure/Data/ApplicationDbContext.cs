@@ -42,7 +42,11 @@ public class ApplicationDbContext : DbContext
         // Keep EF model aligned with existing assistant tables created by migration.
         modelBuilder.Entity<AssistantConversation>().ToTable("assistant_conversations");
         modelBuilder.Entity<AssistantMessage>().ToTable("assistant_messages");
-        modelBuilder.Entity<AssistantKnowledge>().ToTable("assistant_knowledge");
+        modelBuilder.Entity<AssistantKnowledge>(entity =>
+        {
+            entity.ToTable("assistant_knowledge");
+            entity.Property(x => x.Embedding).HasColumnName("embedding");
+        });
         modelBuilder.Entity<AssistantLearningSample>().ToTable("assistant_learning_samples");
         modelBuilder.Entity<AssistantFeedback>(entity =>
         {
