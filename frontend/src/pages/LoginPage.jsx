@@ -5,7 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { Button } from '../components/common/Button';
 import { Input } from '../components/common/Input';
 import { api } from '../lib/api';
-import toast from 'react-hot-toast';
+import { toast } from 'react-hot-toast';
 import { FiMail, FiLock, FiArrowRight } from 'react-icons/fi';
 
 export default function LoginPage() {

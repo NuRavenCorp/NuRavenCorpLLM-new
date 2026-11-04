@@ -9,7 +9,7 @@ import { api, endpoints } from '../lib/api';
 import { useConversation } from '../hooks/useConversation';
 import { FiMessageSquare } from 'react-icons/fi';
 import { Button } from '../components/common/Button';
-import toast from 'react-hot-toast';
+import { toast } from 'react-hot-toast';
 
 export default function ConversationsPage() {
   const [activeId, setActiveId] = useState(null);
