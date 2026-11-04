@@ -48,7 +48,21 @@ export default defineConfig({
     resolve: {
         alias: {
             '@': fileURLToPath(new URL('./src', import.meta.url)),
-            '@frontend': fileURLToPath(new URL('../frontend/src', import.meta.url))
+            '@frontend': fileURLToPath(new URL('../frontend/src', import.meta.url)),
+            react: fileURLToPath(new URL('./node_modules/react', import.meta.url)),
+            'react/jsx-runtime': fileURLToPath(new URL('./node_modules/react/jsx-runtime.js', import.meta.url)),
+            'react/jsx-dev-runtime': fileURLToPath(new URL('./node_modules/react/jsx-dev-runtime.js', import.meta.url)),
+            'react-dom': fileURLToPath(new URL('./node_modules/react-dom', import.meta.url)),
+            'react-router-dom': fileURLToPath(new URL('./node_modules/react-router-dom', import.meta.url)),
+            '@tanstack/react-query': fileURLToPath(new URL('./node_modules/@tanstack/react-query', import.meta.url)),
+            axios: fileURLToPath(new URL('./node_modules/axios', import.meta.url)),
+            'date-fns': fileURLToPath(new URL('./node_modules/date-fns', import.meta.url)),
+            'react-hot-toast': fileURLToPath(new URL('./node_modules/react-hot-toast', import.meta.url)),
+            zustand: fileURLToPath(new URL('./node_modules/zustand', import.meta.url)),
+            recharts: fileURLToPath(new URL('./node_modules/recharts', import.meta.url)),
+            'framer-motion': fileURLToPath(new URL('./node_modules/framer-motion', import.meta.url)),
+            'react-icons': fileURLToPath(new URL('./node_modules/react-icons', import.meta.url)),
+            '@microsoft/signalr': fileURLToPath(new URL('./node_modules/@microsoft/signalr', import.meta.url))
         }
     },
     server: {
