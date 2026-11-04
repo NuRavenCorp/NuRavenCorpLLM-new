@@ -184,6 +184,7 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
     db.Database.EnsureCreated();
+    EnsureAssistantSchema(db);
 }
 
 app.UseDefaultFiles();
@@ -263,3 +264,132 @@ app.MapHub<AiDataHub>("/hubs/ai-data");
 app.MapFallbackToFile("/index.html");
 
 app.Run();
+
+static void EnsureAssistantSchema(ApplicationDbContext db)
+{
+    const string sql = """
+CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE TABLE IF NOT EXISTS assistant_conversations (
+    "Id" uuid PRIMARY KEY,
+    "UserId" uuid NOT NULL,
+    "Title" character varying(255) NOT NULL DEFAULT '',
+    "Channel" integer NOT NULL DEFAULT 0,
+    "Persona" integer NOT NULL DEFAULT 0,
+    "IsVoiceEnabled" boolean NOT NULL DEFAULT true,
+    "IsWebGroundingEnabled" boolean NOT NULL DEFAULT true,
+    "IsLearningEnabled" boolean NOT NULL DEFAULT true,
+    "VoiceId" text NULL,
+    "SystemPromptOverride" text NULL,
+    "MessageCount" integer NOT NULL DEFAULT 0,
+    "TokenUsage" integer NOT NULL DEFAULT 0,
+    "LastMessageAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted" boolean NOT NULL DEFAULT false,
+    "DeletedAt" timestamp with time zone NULL
+);
+
+CREATE TABLE IF NOT EXISTS assistant_messages (
+    "Id" uuid PRIMARY KEY,
+    "ConversationId" uuid NOT NULL,
+    "UserId" uuid NULL,
+    "Role" integer NOT NULL DEFAULT 0,
+    "Content" text NOT NULL DEFAULT '',
+    "AudioUrl" text NULL,
+    "AudioDurationMs" integer NULL,
+    "Transcript" text NULL,
+    "PromptTokens" integer NOT NULL DEFAULT 0,
+    "CompletionTokens" integer NOT NULL DEFAULT 0,
+    "LatencyMs" integer NOT NULL DEFAULT 0,
+    "Citations" jsonb NULL,
+    "ToolCalls" jsonb NULL,
+    "Metadata" jsonb NULL,
+    "Status" integer NOT NULL DEFAULT 1,
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted" boolean NOT NULL DEFAULT false,
+    "DeletedAt" timestamp with time zone NULL
+);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM information_schema.table_constraints
+        WHERE constraint_name = 'FK_assistant_messages_conv'
+          AND table_name = 'assistant_messages'
+    ) THEN
+        ALTER TABLE assistant_messages
+            ADD CONSTRAINT "FK_assistant_messages_conv"
+            FOREIGN KEY ("ConversationId")
+            REFERENCES assistant_conversations ("Id")
+            ON DELETE CASCADE;
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS assistant_knowledge (
+    "Id" uuid PRIMARY KEY,
+    "Title" character varying(500) NOT NULL DEFAULT '',
+    "Content" text NOT NULL DEFAULT '',
+    "ContentHash" text NOT NULL DEFAULT '',
+    "Source" character varying(100) NOT NULL DEFAULT 'wiseravenshare',
+    "SourceUrl" character varying(2000) NULL,
+    "SourceId" character varying(500) NULL,
+    "Category" character varying(100) NULL,
+    "Tags" text[] NULL,
+    "IsPublic" boolean NOT NULL DEFAULT true,
+    "IsApproved" boolean NOT NULL DEFAULT false,
+    "ApprovedBy" uuid NULL,
+    "Metadata" jsonb NULL,
+    "TokenCount" integer NOT NULL DEFAULT 0,
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted" boolean NOT NULL DEFAULT false,
+    "DeletedAt" timestamp with time zone NULL
+);
+
+ALTER TABLE assistant_knowledge ADD COLUMN IF NOT EXISTS embedding vector(1536);
+
+CREATE TABLE IF NOT EXISTS assistant_learning_samples (
+    "Id" uuid PRIMARY KEY,
+    "Source" integer NOT NULL DEFAULT 0,
+    "Status" integer NOT NULL DEFAULT 0,
+    "UserPrompt" text NOT NULL DEFAULT '',
+    "AssistantResponse" text NULL,
+    "IdealResponse" text NULL,
+    "Context" text NULL,
+    "Metadata" jsonb NULL,
+    "ContentHash" text NULL,
+    "QualityScore" real NULL,
+    "ConversationId" uuid NULL,
+    "MessageId" uuid NULL,
+    "SourceUserId" uuid NULL,
+    "UsedInTrainingAt" timestamp with time zone NULL,
+    "TrainingBatchId" text NULL,
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted" boolean NOT NULL DEFAULT false,
+    "DeletedAt" timestamp with time zone NULL
+);
+
+CREATE TABLE IF NOT EXISTS assistant_feedback (
+    "Id" uuid PRIMARY KEY,
+    "MessageId" uuid NOT NULL,
+    "UserId" uuid NULL,
+    "Vote" integer NOT NULL DEFAULT 0,
+    "Rating" integer NULL,
+    "Comment" character varying(2000) NULL,
+    "CorrectedResponse" text NULL,
+    "IsUsedInTraining" boolean NOT NULL DEFAULT false,
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted" boolean NOT NULL DEFAULT false,
+    "DeletedAt" timestamp with time zone NULL
+);
+
+ALTER TABLE assistant_feedback ADD COLUMN IF NOT EXISTS "IsUsedInTraining" boolean NOT NULL DEFAULT false;
+""";
+
+    db.Database.ExecuteSqlRaw(sql);
+}
