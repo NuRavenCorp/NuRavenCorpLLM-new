@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { createConnection } from '../lib/signalr';
+import { api, endpoints } from '../lib/api';
 
 export function useConversation(conversationId) {
   const [events, setEvents] = useState([]);
@@ -41,12 +42,22 @@ export function useConversation(conversationId) {
   }, []);
 
   const send = useCallback(async (prompt) => {
-    if (!connRef.current || !conversationId) return;
+    if (!conversationId) return;
     setStreaming(true);
     setStreamText('');
     setDone(null);
     setEvents([]);
-    await connRef.current.invoke('SendText', conversationId, prompt, false);
+    try {
+      if (!connRef.current) {
+        throw new Error('signalr-disconnected');
+      }
+      await connRef.current.invoke('SendText', conversationId, prompt, false);
+    } catch (err) {
+      const { data } = await api.post(`${endpoints.conversations}/${conversationId}/messages`, { text: prompt, isVoice: false });
+      setDone({ message: data });
+      setStreaming(false);
+      setEvents((e) => [...e, { type: 'fallback', data: err }]);
+    }
   }, [conversationId]);
 
   return { events, streaming, streamText, done, send };
