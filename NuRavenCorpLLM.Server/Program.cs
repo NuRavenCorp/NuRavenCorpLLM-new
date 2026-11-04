@@ -102,10 +102,14 @@ builder.Services.AddSingleton(jwtSettings);
 builder.Services.AddSingleton<IJwtTokenFactory, JwtTokenFactory>();
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
 {
-    var connectionString = builder.Configuration.GetConnectionString("DatabaseConnection")
-        ?? builder.Configuration.GetConnectionString("DefaultConnection")
-        ?? builder.Configuration["ConnectionStrings:DatabaseConnection"]
-        ?? builder.Configuration["ConnectionStrings:DefaultConnection"]
+    static string? NonEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+
+    var connectionString =
+        NonEmpty(builder.Configuration.GetConnectionString("DatabaseConnection"))
+        ?? NonEmpty(builder.Configuration.GetConnectionString("DefaultConnection"))
+        ?? NonEmpty(builder.Configuration["ConnectionStrings:DatabaseConnection"])
+        ?? NonEmpty(builder.Configuration["ConnectionStrings:DefaultConnection"])
+        ?? NonEmpty(Environment.GetEnvironmentVariable("DATABASE_URL"))
         ?? "Host=localhost;Database=NuRavenCorpLLM;Username=postgres;Password=postgres";
 
     options.UseNpgsql(connectionString);
