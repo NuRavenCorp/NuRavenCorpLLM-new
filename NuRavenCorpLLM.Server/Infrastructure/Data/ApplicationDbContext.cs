@@ -34,4 +34,20 @@ public class ApplicationDbContext : DbContext
     public DbSet<CraftCoachingSession> CraftCoachingSessions => Set<CraftCoachingSession>();
     public DbSet<CraftCoachingSuggestion> CraftCoachingSuggestions => Set<CraftCoachingSuggestion>();
     public DbSet<UserCraftProfile> UserCraftProfiles => Set<UserCraftProfile>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+
+        // Keep EF model aligned with existing assistant tables created by migration.
+        modelBuilder.Entity<AssistantConversation>().ToTable("assistant_conversations");
+        modelBuilder.Entity<AssistantMessage>().ToTable("assistant_messages");
+        modelBuilder.Entity<AssistantKnowledge>().ToTable("assistant_knowledge");
+        modelBuilder.Entity<AssistantLearningSample>().ToTable("assistant_learning_samples");
+        modelBuilder.Entity<AssistantFeedback>(entity =>
+        {
+            entity.ToTable("assistant_feedback");
+            entity.Property(x => x.IsProcessed).HasColumnName("IsUsedInTraining");
+        });
+    }
 }
