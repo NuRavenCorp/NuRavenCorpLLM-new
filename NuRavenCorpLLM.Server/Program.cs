@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.IdentityModel.Tokens;
+using Npgsql;
 using NuRavenCorpLLM.Application.Algtorithms;
 using NuRavenCorpLLM.Application.Services.Ai;
 using NuRavenCorpLLM.Application.Services.Ai.Repositories;
@@ -112,7 +113,10 @@ builder.Services.AddDbContext<ApplicationDbContext>(options =>
         ?? NonEmpty(Environment.GetEnvironmentVariable("DATABASE_URL"))
         ?? "Host=localhost;Database=NuRavenCorpLLM;Username=postgres;Password=postgres";
 
-    options.UseNpgsql(connectionString);
+    // UseNpgsql(string) doesn't parse postgresql:// URIs in Npgsql v9+;
+    // NpgsqlDataSource.Create() handles both URI and key=value formats.
+    var dataSource = NpgsqlDataSource.Create(connectionString);
+    options.UseNpgsql(dataSource);
 });
 
 builder.Services.AddSingleton<IDataQueryRepository, InMemoryDataQueryRepository>();
