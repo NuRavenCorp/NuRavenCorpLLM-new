@@ -107,5 +107,52 @@ public class AuthController : ControllerBase
         return emails;
     }
 
+    /// <summary>
+    /// Issues a short-lived NuRaven JWT for a cross-app caller (e.g. Voter Alliance, WiseRavenShare).
+    /// Caller must supply a valid X-NR-App-Key header matching CrossApp:ApiKey in configuration.
+    /// The returned token is scoped to a deterministic user ID derived from the source app + caller's
+    /// own user ID so each external user gets a consistent, isolated conversation namespace.
+    /// </summary>
+    [HttpPost("cross-app-token")]
+    [AllowAnonymous]
+    public IActionResult CrossAppToken(
+        [FromHeader(Name = "X-NR-App-Key")] string? appKey,
+        [FromHeader(Name = "X-Source-App")] string? sourceApp,
+        [FromHeader(Name = "X-Source-User-Id")] string? sourceUserId,
+        [FromServices] IConfiguration configuration)
+    {
+        var configuredKey = configuration["CrossApp:ApiKey"]?.Trim();
+        if (string.IsNullOrWhiteSpace(configuredKey))
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                new { message = "Cross-app token exchange is not configured on this server." });
+        }
+
+        if (string.IsNullOrWhiteSpace(appKey) ||
+            !CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(appKey.Trim()),
+                Encoding.UTF8.GetBytes(configuredKey)))
+        {
+            return Unauthorized(new { message = "Invalid or missing X-NR-App-Key." });
+        }
+
+        var source = string.IsNullOrWhiteSpace(sourceApp)
+            ? "cross-app"
+            : sourceApp.Trim().ToLowerInvariant();
+
+        var rawId = string.IsNullOrWhiteSpace(sourceUserId)
+            ? $"{source}:anonymous"
+            : $"{source}:{sourceUserId.Trim()}";
+
+        var userId = CreateDeterministicUserId(rawId);
+        var email = $"{userId:N}@{source}.nr-xapp.internal";
+        var displayName = string.IsNullOrWhiteSpace(sourceUserId)
+            ? $"{source}-user"
+            : $"{source}:{sourceUserId.Trim()}";
+
+        var token = _tokenFactory.Create(userId, email, displayName, isAdmin: false);
+        return Ok(new { token, userId });
+    }
+
     public sealed record LoginRequest(string Email, string Password);
 }
