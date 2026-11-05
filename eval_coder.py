@@ -42,6 +42,7 @@ from typing import Any
 # Suppress wandb on Python 3.14
 os.environ.setdefault("WANDB_DISABLED", "1")
 os.environ.setdefault("WANDB_MODE", "disabled")
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer

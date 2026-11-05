@@ -32,6 +32,7 @@ import sys
 # from crashing on Python 3.14 (google-protobuf metaclass incompatibility).
 os.environ.setdefault("WANDB_DISABLED", "1")
 os.environ.setdefault("WANDB_MODE", "disabled")
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 import torch
 
@@ -187,7 +188,7 @@ def main() -> None:
         model_kwargs["quantization_config"] = bnb_config
         model_kwargs["device_map"] = "auto"
     else:
-        model_kwargs["torch_dtype"] = torch.float32
+        model_kwargs["dtype"] = torch.float32
         model_kwargs["low_cpu_mem_usage"] = True
 
     print(f"Loading model: {args.model_id}", flush=True)
@@ -241,6 +242,10 @@ def main() -> None:
         optim=optim,
         gradient_checkpointing=USE_GPU,
         report_to="none",
+        # Force CPU when the detected GPU is incompatible with this PyTorch build.
+        # torch.cuda.is_available() returns True for Quadro M4000 (CC 5.2) but
+        # kernel launch fails at runtime; use_cpu prevents Trainer from dispatching there.
+        use_cpu=not USE_GPU,
     )
 
     if args.resume_from:
@@ -294,7 +299,7 @@ def main() -> None:
     # ----------------------------------------------------------
     # 5h. Train
     # ----------------------------------------------------------
-    print(f"Starting training: max_steps={max_steps}, batch={batch_size}×{grad_accum} (eff={batch_size*grad_accum})", flush=True)
+    print(f"Starting training: max_steps={max_steps}, batch={batch_size}x{grad_accum} (eff={batch_size*grad_accum})", flush=True)
     trainer.train(resume_from_checkpoint=args.resume_from)
 
     # ----------------------------------------------------------
