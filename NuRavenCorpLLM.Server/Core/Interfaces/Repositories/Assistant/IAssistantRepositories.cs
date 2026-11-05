@@ -21,6 +21,7 @@ public interface IAssistantFeedbackRepository : IRepository<AssistantFeedback>
 
 public interface IAssistantKnowledgeRepository : IRepository<AssistantKnowledge>
 {
+    Task<bool> ExistsByContentHashAsync(string contentHash, CancellationToken ct = default);
 }
 
 public interface IAssistantLearningSampleRepository : IRepository<AssistantLearningSample>

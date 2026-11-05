@@ -119,8 +119,11 @@ public sealed class FolderKnowledgeIngestionService : BackgroundService
                 })
             };
 
-            await embedding.EmbedAndStoreAsync(knowledge, ct);
-            _logger.LogInformation("Ingested folder knowledge file {FilePath}", filePath);
+            var chunksStored = await embedding.EmbedAndStoreAsync(knowledge, ct);
+            _logger.LogInformation(
+                "Ingested folder knowledge file {FilePath}. Chunks stored: {ChunksStored}",
+                filePath,
+                chunksStored);
         }
     }
 

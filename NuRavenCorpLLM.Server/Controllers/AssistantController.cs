@@ -21,6 +21,7 @@ public class AssistantController : ControllerBase
     private readonly ISpeechToTextService _stt;
     private readonly ITextToSpeechService _tts;
     private readonly IEmbeddingService _embedding;
+    private readonly ITrainingCorpusMirrorService _trainingCorpusMirror;
     private readonly Core.Interfaces.Repositories.Assistant.IAssistantConversationRepository _convRepo;
     private readonly Core.Interfaces.Repositories.Assistant.IAssistantMessageRepository _msgRepo;
 
@@ -29,6 +30,7 @@ public class AssistantController : ControllerBase
         ISpeechToTextService stt,
         ITextToSpeechService tts,
         IEmbeddingService embedding,
+        ITrainingCorpusMirrorService trainingCorpusMirror,
         Core.Interfaces.Repositories.Assistant.IAssistantConversationRepository convRepo,
         Core.Interfaces.Repositories.Assistant.IAssistantMessageRepository msgRepo)
     {
@@ -36,6 +38,7 @@ public class AssistantController : ControllerBase
         _stt = stt;
         _tts = tts;
         _embedding = embedding;
+        _trainingCorpusMirror = trainingCorpusMirror;
         _convRepo = convRepo;
         _msgRepo = msgRepo;
     }
@@ -118,15 +121,21 @@ public class AssistantController : ControllerBase
 
         var userId = User.GetUserId();
         var content = dto.Content.Trim();
+        var source = string.IsNullOrWhiteSpace(dto.Source) ? "ui_ingestion" : dto.Source.Trim();
+        var normalizedCategory = string.IsNullOrWhiteSpace(dto.Category)
+            ? (source.StartsWith("wiseravenshare_", StringComparison.OrdinalIgnoreCase) ? "wiseravenshare_data" : "document")
+            : dto.Category.Trim();
+        var contentHash = ComputeHash(content);
+        var sourceId = ComputeHash($"{source}|{dto.Title.Trim()}|{contentHash}");
         var knowledge = new AssistantKnowledge
         {
             Title = dto.Title.Trim(),
             Content = content,
-            ContentHash = ComputeHash(content),
-            Source = string.IsNullOrWhiteSpace(dto.Source) ? "ui_ingestion" : dto.Source.Trim(),
+            ContentHash = contentHash,
+            Source = source,
             SourceUrl = string.IsNullOrWhiteSpace(dto.SourceUrl) ? null : dto.SourceUrl.Trim(),
-            SourceId = $"ui:{Guid.NewGuid():N}",
-            Category = string.IsNullOrWhiteSpace(dto.Category) ? "document" : dto.Category.Trim(),
+            SourceId = $"ingest:{sourceId}",
+            Category = normalizedCategory,
             Tags = dto.Tags?.Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
             IsPublic = true,
             IsApproved = true,
@@ -134,6 +143,7 @@ public class AssistantController : ControllerBase
             Metadata = JsonSerializer.SerializeToDocument(new
             {
                 channel = "ui.ingestion",
+                sourceSystem = source.StartsWith("wiseravenshare_", StringComparison.OrdinalIgnoreCase) ? "wiseravenshare" : "manual",
                 submittedBy = userId,
                 submittedAtUtc = DateTime.UtcNow,
                 note = dto.Note
@@ -142,7 +152,20 @@ public class AssistantController : ControllerBase
 
         try
         {
-            await _embedding.EmbedAndStoreAsync(knowledge, ct);
+            var chunksStored = await _embedding.EmbedAndStoreAsync(knowledge, ct);
+            await _trainingCorpusMirror.MirrorAsync(knowledge, ct);
+            var alreadyInKnowledgeBase = chunksStored == 0;
+            return Ok(new
+            {
+                status = alreadyInKnowledgeBase ? "already_ingested" : "ingested",
+                title = knowledge.Title,
+                source = knowledge.Source,
+                category = knowledge.Category,
+                sourceId = knowledge.SourceId,
+                contentHash = knowledge.ContentHash,
+                chunksStored,
+                duplicate = alreadyInKnowledgeBase
+            });
         }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
         {
@@ -151,14 +174,6 @@ public class AssistantController : ControllerBase
                 message = "OpenAI quota/rate limit reached. Please retry with an active quota-enabled API key."
             });
         }
-
-        return Ok(new
-        {
-            status = "ingested",
-            title = knowledge.Title,
-            source = knowledge.Source,
-            category = knowledge.Category
-        });
     }
 
     [HttpPost("knowledge/search")]

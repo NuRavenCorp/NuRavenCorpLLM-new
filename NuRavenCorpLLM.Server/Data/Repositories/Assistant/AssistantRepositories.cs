@@ -269,6 +269,17 @@ public class AssistantKnowledgeRepository : IAssistantKnowledgeRepository
         return entity;
     }
 
+    public async Task<bool> ExistsByContentHashAsync(string contentHash, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(contentHash))
+        {
+            return false;
+        }
+
+        return await _ctx.Set<AssistantKnowledge>()
+            .AnyAsync(x => x.ContentHash == contentHash && !x.IsDeleted, ct);
+    }
+
     public async Task DeleteAsync(Guid id, CancellationToken ct = default)
     {
         var entity = await GetByIdAsync(id, ct);

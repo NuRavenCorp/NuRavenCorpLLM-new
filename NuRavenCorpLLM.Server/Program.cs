@@ -72,11 +72,19 @@ builder.Services.AddCors(options =>
             .WithOrigins(
                 "http://localhost:5173",
                 "http://127.0.0.1:5173",
+                "http://localhost:3000",
+                "http://127.0.0.1:3000",
                 "https://wise-ravens.com",
                 "https://www.wise-ravens.com",
                 "https://wiseravenstream.com",
                 "https://www.wiseravenstream.com",
-                "https://wiseravenstream-7gnwq.ondigitalocean.app")
+                "https://wiseravenstream-7gnwq.ondigitalocean.app",
+                "https://wiseravenshare.com",
+                "https://www.wiseravenshare.com",
+                "https://wiseravenshare-hlklu.ondigitalocean.app",
+                "https://voters-alliance-f3g7c.ondigitalocean.app",
+                "https://voteralliance.com",
+                "https://www.voteralliance.com")
             .AllowAnyHeader()
             .AllowAnyMethod()
             .AllowCredentials());
@@ -147,6 +155,7 @@ builder.Services.AddHttpClient<OpenAiClient>();
 builder.Services.AddScoped<ILlmGateway>(sp => sp.GetRequiredService<OpenAiClient>());
 builder.Services.AddScoped<IPgVectorStore, PgVectorStore>();
 builder.Services.AddScoped<IEmbeddingService, EmbeddingService>();
+builder.Services.AddSingleton<ITrainingCorpusMirrorService, TrainingCorpusMirrorService>();
 builder.Services.AddScoped<IAssistantKnowledgeRepository, AssistantKnowledgeRepository>();
 builder.Services.AddScoped<IAssistantConversationRepository, AssistantConversationRepository>();
 builder.Services.AddScoped<IAssistantMessageRepository, AssistantMessageRepository>();
