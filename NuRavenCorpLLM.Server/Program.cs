@@ -84,7 +84,11 @@ builder.Services.AddCors(options =>
                 "https://wiseravenshare-hlklu.ondigitalocean.app",
                 "https://voters-alliance-f3g7c.ondigitalocean.app",
                 "https://voteralliance.com",
-                "https://www.voteralliance.com")
+                "https://www.voteralliance.com",
+                "https://voters-alliance.com",
+                "https://www.voters-alliance.com",
+                "https://voterallianceus.com",
+                "https://www.voterallianceus.com")
             .AllowAnyHeader()
             .AllowAnyMethod()
             .AllowCredentials());
