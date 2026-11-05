@@ -69,7 +69,9 @@ if not USE_GPU:
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="QLoRA fine-tune Qwen2.5-Coder-7B-Instruct.")
     p.add_argument("--model-id",    default="Qwen/Qwen2.5-Coder-7B-Instruct")
-    p.add_argument("--dataset-id",  default="iamtarun/python_code_instructions_18k_alpaca")
+    p.add_argument("--dataset-id",  default="iamtarun/python_code_instructions_18k_alpaca",
+                   help="HuggingFace dataset ID OR path to a local .jsonl file "
+                        "(e.g. ./data/finetune/combined_train.jsonl).")
     p.add_argument("--output-dir",  default="./qwen-coder-qlora")
     p.add_argument("--max-steps",   type=int, default=None,
                    help="Override step count. Defaults to 5 on CPU, 100 on GPU.")
@@ -113,25 +115,45 @@ SYSTEM_PROMPT = (
 
 
 def _format_example(example: dict, tokenizer: AutoTokenizer) -> dict:
-    """Convert Alpaca-format record to a single formatted string via chat template."""
-    instruction = (example.get("instruction") or "").strip()
-    input_data  = (example.get("input")       or "").strip()
-    output      = (example.get("output")      or "").strip()
+    """
+    Format a single example to a chat-template string.
 
-    user_content = f"{instruction}\n{input_data}".strip() if input_data else instruction
+    Handles two schemas:
+    1. Pre-formatted: example already has a 'messages' list
+       (output of prepare_finetune_data.py)
+    2. Alpaca-style: 'instruction' / 'input' / 'output' fields
+       (iamtarun/python_code_instructions_18k_alpaca etc.)
+    """
+    if "messages" in example and isinstance(example["messages"], list):
+        messages = example["messages"]
+    else:
+        instruction = (example.get("instruction") or "").strip()
+        input_data  = (example.get("input")       or "").strip()
+        output      = (example.get("output")      or "").strip()
+        user_content = f"{instruction}\n{input_data}".strip() if input_data else instruction
+        messages = [
+            {"role": "system",    "content": SYSTEM_PROMPT},
+            {"role": "user",      "content": user_content},
+            {"role": "assistant", "content": output},
+        ]
 
-    messages = [
-        {"role": "system",    "content": SYSTEM_PROMPT},
-        {"role": "user",      "content": user_content},
-        {"role": "assistant", "content": output},
-    ]
     text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
     return {"text": text}
 
 
 def load_and_format(dataset_id: str, tokenizer: AutoTokenizer) -> "datasets.Dataset":
-    print(f"Loading dataset: {dataset_id}", flush=True)
-    dataset = load_dataset(dataset_id, split="train")
+    """Load from a HuggingFace ID or a local JSONL file, then apply chat template."""
+    import os
+    from pathlib import Path
+
+    local_path = Path(dataset_id)
+    if local_path.suffix in {".jsonl", ".json"} and local_path.exists():
+        print(f"Loading local dataset: {local_path}", flush=True)
+        dataset = load_dataset("json", data_files=str(local_path), split="train")
+    else:
+        print(f"Loading dataset: {dataset_id}", flush=True)
+        dataset = load_dataset(dataset_id, split="train")
+
     dataset = dataset.map(
         lambda ex: _format_example(ex, tokenizer),
         remove_columns=dataset.column_names,
