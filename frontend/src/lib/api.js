@@ -6,6 +6,9 @@ const baseURL = configuredBaseUrl.toLowerCase().endsWith('/api')
   ? configuredBaseUrl
   : `${configuredBaseUrl}/api`;
 
+const fallbackBaseURL = `${runtimeOrigin.replace(/\/+$/, '')}/api`;
+const apiBaseCandidates = Array.from(new Set([baseURL, fallbackBaseURL, '/api'].filter(Boolean)));
+
 export const api = axios.create({
   baseURL,
   headers: { 'Content-Type': 'application/json' },
@@ -39,4 +42,68 @@ export const endpoints = {
   learning: '/learning',
   analytics: '/analytics',
   governance: '/governance',
+};
+
+function authHeaders() {
+  const token = localStorage.getItem('nr_token');
+  const apiKey = localStorage.getItem('nr_api_key');
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (apiKey) headers['X-API-Key'] = apiKey;
+  return headers;
+}
+
+function normalizePath(path) {
+  return path.startsWith('/') ? path : `/${path}`;
+}
+
+async function parseBody(response) {
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    return response.json();
+  }
+  const text = await response.text();
+  return text ? { message: text } : null;
+}
+
+async function postJsonWithFallback(path, body) {
+  const route = normalizePath(path);
+  let lastError = null;
+
+  for (const base of apiBaseCandidates) {
+    const endpoint = `${base.replace(/\/+$/, '')}${route}`;
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(body),
+      });
+
+      const payload = await parseBody(response);
+      if (!response.ok) {
+        const message = payload?.message || `Request failed (${response.status})`;
+        const retriable = response.status === 404 || response.status >= 500;
+        if (retriable) {
+          lastError = new Error(message);
+          continue;
+        }
+        throw new Error(message);
+      }
+
+      return payload;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  throw lastError || new Error('Unable to reach API endpoint.');
+}
+
+export const assistantKnowledgeApi = {
+  ingest(payload) {
+    return postJsonWithFallback(`${endpoints.knowledge}/ingest`, payload);
+  },
+  search(payload) {
+    return postJsonWithFallback(`${endpoints.knowledge}/search`, payload);
+  },
 };

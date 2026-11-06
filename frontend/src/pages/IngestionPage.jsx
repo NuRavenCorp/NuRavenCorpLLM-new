@@ -3,7 +3,7 @@ import { Layout } from '../components/common/Layout';
 import { Card } from '../components/common/Card';
 import { Input, Textarea } from '../components/common/Input';
 import { Button } from '../components/common/Button';
-import { api } from '../lib/api';
+import { assistantKnowledgeApi } from '../lib/api';
 
 const INGESTION_FORM_STORAGE_KEY = 'ingestion.form.v1';
 const defaultForm = {
@@ -30,6 +30,15 @@ function readStoredForm() {
   }
 }
 
+function statusText(result) {
+  if (!result) return 'Ready';
+  const chunks = Number(result.chunksStored || 0);
+  if (result.duplicate) {
+    return `Already ingested: ${result.title} (${chunks} new chunks)`;
+  }
+  return `Ingested: ${result.title} (${chunks} chunks)`;
+}
+
 export default function IngestionPage() {
   const [form, setForm] = React.useState(() => readStoredForm());
   const [loading, setLoading] = React.useState(false);
@@ -50,8 +59,9 @@ export default function IngestionPage() {
     setLoading(true);
     setError('');
     setResult(null);
+
     try {
-      const { data } = await api.post('/assistant/knowledge/ingest', {
+      const data = await assistantKnowledgeApi.ingest({
         title: form.title.trim(),
         content: form.content.trim(),
         source: form.source.trim() || null,
@@ -66,7 +76,7 @@ export default function IngestionPage() {
       setResult(data);
       clearForm();
     } catch (err) {
-      setError(err?.response?.data?.message || 'Ingestion failed.');
+      setError(err?.message || 'Ingestion failed.');
     } finally {
       setLoading(false);
     }
@@ -74,7 +84,7 @@ export default function IngestionPage() {
 
   return (
     <Layout title="Ingestion" subtitle="Feed content directly into the knowledge base pipeline">
-      <Card title="Knowledge ingestion" subtitle="This writes to backend assistant knowledge embedding/storage.">
+      <Card title="Knowledge ingestion" subtitle="Writes to assistant knowledge embedding and chunk storage.">
         <div style={{ display: 'grid', gap: 12 }}>
           <Input
             label="Title"
@@ -122,7 +132,7 @@ export default function IngestionPage() {
           />
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
             <div style={{ fontSize: 12, color: error ? 'var(--danger)' : 'var(--text-muted)' }}>
-              {error || (result ? `Ingested: ${result.title}` : 'Ready')}
+              {error || statusText(result)}
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <Button variant="secondary" onClick={clearForm} disabled={loading}>
@@ -133,6 +143,11 @@ export default function IngestionPage() {
               </Button>
             </div>
           </div>
+          {result && (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              sourceId: {result.sourceId || 'n/a'} | contentHash: {result.contentHash || 'n/a'}
+            </div>
+          )}
         </div>
       </Card>
     </Layout>

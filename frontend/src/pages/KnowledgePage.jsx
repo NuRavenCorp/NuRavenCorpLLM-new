@@ -4,7 +4,7 @@ import { Card } from '../components/common/Card';
 import { Input, Textarea } from '../components/common/Input';
 import { Button } from '../components/common/Button';
 import { SemanticSearch } from '../components/knowledge/SemanticSearch';
-import { api, endpoints } from '../lib/api';
+import { assistantKnowledgeApi } from '../lib/api';
 
 const defaultForm = {
   title: '',
@@ -15,6 +15,15 @@ const defaultForm = {
   tags: '',
   note: '',
 };
+
+function buildStatus(data) {
+  if (!data) return '';
+  const chunks = Number(data.chunksStored || 0);
+  if (data.duplicate) {
+    return `Already ingested: ${data.title} (${chunks} new chunks)`;
+  }
+  return `Ingested: ${data.title} (${chunks} chunks)`;
+}
 
 export default function KnowledgePage() {
   const [form, setForm] = React.useState(defaultForm);
@@ -29,7 +38,7 @@ export default function KnowledgePage() {
     setLoading(true);
     setStatus('');
     try {
-      const { data } = await api.post(`${endpoints.knowledge}/ingest`, {
+      const data = await assistantKnowledgeApi.ingest({
         title: form.title.trim(),
         content: form.content.trim(),
         source: form.source.trim() || null,
@@ -43,11 +52,11 @@ export default function KnowledgePage() {
       });
 
       setStatusTone('var(--success)');
-      setStatus(`Ingested: ${data.title}`);
+      setStatus(buildStatus(data));
       setForm(defaultForm);
     } catch (err) {
       setStatusTone('var(--danger)');
-      setStatus(err?.response?.data?.message || 'Knowledge ingestion failed.');
+      setStatus(err?.message || 'Knowledge ingestion failed.');
     } finally {
       setLoading(false);
     }
