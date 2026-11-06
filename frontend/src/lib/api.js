@@ -27,6 +27,11 @@ api.interceptors.response.use(
   (error) => {
     if (error.response?.status === 401) {
       localStorage.removeItem('nr_token');
+      localStorage.removeItem('nr_user');
+      // Force redirect to login so React auth state resets cleanly
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+        window.location.href = '/login';
+      }
     }
     return Promise.reject(error);
   }
@@ -82,6 +87,10 @@ async function postJsonWithFallback(path, body) {
       const payload = await parseBody(response);
       if (!response.ok) {
         const message = payload?.message || `Request failed (${response.status})`;
+        // 401/403 are auth failures — fail immediately, do not retry other bases
+        if (response.status === 401 || response.status === 403) {
+          throw new Error(message);
+        }
         const retriable = response.status === 404 || response.status >= 500;
         if (retriable) {
           lastError = new Error(message);
