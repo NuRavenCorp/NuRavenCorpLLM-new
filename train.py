@@ -71,14 +71,25 @@ def main():
         gpu_name = torch.cuda.get_device_name(0)
         vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
         cc_major = torch.cuda.get_device_capability()[0]
-        device = "cuda"
-        use_bf16 = cc_major >= 8
-        use_fp16 = not use_bf16
-        pin_memory = True
-        num_workers = 2
-        grad_ckpt = True
-        print(f"GPU: {gpu_name}  |  VRAM: {vram_gb:.1f} GB  |  CC: {cc_major}.x")
-        print(f"Precision: {'bf16' if use_bf16 else 'fp16'}")
+        # This PyTorch build requires CC >= 7.5; fall back to CPU for older GPUs.
+        if cc_major < 7:
+            print(f"GPU: {gpu_name}  CC: {cc_major}.x — below minimum CC 7.5, falling back to CPU.")
+            vram_gb = 0.0
+            device = "cpu"
+            use_bf16 = False
+            use_fp16 = False
+            pin_memory = False
+            num_workers = 0
+            grad_ckpt = False
+        else:
+            device = "cuda"
+            use_bf16 = cc_major >= 8
+            use_fp16 = not use_bf16
+            pin_memory = True
+            num_workers = 2
+            grad_ckpt = True
+            print(f"GPU: {gpu_name}  |  VRAM: {vram_gb:.1f} GB  |  CC: {cc_major}.x")
+            print(f"Precision: {'bf16' if use_bf16 else 'fp16'}")
     else:
         vram_gb = 0.0
         device = "cpu"
@@ -112,7 +123,7 @@ def main():
         )
         per_device_batch = 1
         grad_accum = 32
-        max_steps = 3000
+        max_steps = 10000
     elif vram_gb < 13:
         config = GPT2Config(
             vocab_size=len(tokenizer),
@@ -181,6 +192,8 @@ def main():
     print(f"Expected untrained loss baseline: {baseline:.2f}  (ln({len(tokenizer):,}))")
 
     eval_steps = max(50, max_steps // 20)  # ~20 evals across the run
+    # save_steps must be a round multiple of eval_steps (HF Trainer requirement)
+    save_steps = max(eval_steps, (500 // eval_steps) * eval_steps) or eval_steps
     if val_ds:
         max_eval_windows = 8_192
         if len(val_ds) > max_eval_windows:
@@ -198,9 +211,9 @@ def main():
         adam_beta2=0.95,
         max_grad_norm=1.0,
         lr_scheduler_type="cosine",
-        warmup_steps=200,
+        warmup_steps=400,
         logging_steps=25,
-        save_steps=500,
+        save_steps=save_steps,
         save_total_limit=3,
         eval_strategy="steps" if val_ds else "no",
         eval_steps=eval_steps if val_ds else None,
