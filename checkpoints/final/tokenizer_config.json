@@ -4,7 +4,7 @@
   "eos_token": "<|eos|>",
   "is_local": true,
   "model_max_length": 1000000000000000019884624838656,
-  "pad_token": "<|eos|>",
+  "pad_token": "<|pad|>",
   "tokenizer_class": "TokenizersBackend",
   "unk_token": "<|unk|>"
 }
