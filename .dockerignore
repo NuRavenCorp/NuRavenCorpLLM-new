@@ -27,6 +27,7 @@
 **/values.dev.yaml
 LICENSE
 README.md
+models/
 !**/.gitignore
 !.git/HEAD
 !.git/config

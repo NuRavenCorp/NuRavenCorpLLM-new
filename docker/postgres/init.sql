@@ -1,0 +1,485 @@
+-- =============================================================================
+-- NuRavenCorpLLM - PostgreSQL initialisation script
+-- Runs once on first container start (docker-entrypoint-initdb.d).
+-- All statements are idempotent so re-runs are safe.
+-- =============================================================================
+
+-- ---------------------------------------------------------------------------
+-- Extensions
+-- ---------------------------------------------------------------------------
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS vector;          -- pgvector (requires pgvector/pgvector image)
+
+-- ---------------------------------------------------------------------------
+-- Core / Users
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS "Users" (
+    "Id"          uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "DisplayName" text                     NOT NULL,
+    "Email"       text,
+    "CreatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"   boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"   timestamp with time zone,
+    CONSTRAINT "PK_Users" PRIMARY KEY ("Id")
+);
+
+-- ---------------------------------------------------------------------------
+-- Craft domain hierarchy
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS "CraftDomains" (
+    "Id"          uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "Key"         character varying(100)   NOT NULL,
+    "Name"        character varying(200)   NOT NULL,
+    "Description" character varying(2000),
+    "IconEmoji"   character varying(100),
+    "SortOrder"   integer                  NOT NULL DEFAULT 0,
+    "IsActive"    boolean                  NOT NULL DEFAULT true,
+    "CreatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"   boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"   timestamp with time zone,
+    CONSTRAINT "PK_CraftDomains" PRIMARY KEY ("Id")
+);
+
+CREATE TABLE IF NOT EXISTS "CraftSkills" (
+    "Id"                uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "CraftDomainId"     uuid                     NOT NULL,
+    "Key"               character varying(100)   NOT NULL,
+    "Name"              character varying(200)   NOT NULL,
+    "Description"       character varying(2000),
+    "Difficulty"        integer                  NOT NULL DEFAULT 0,
+    "MeasurementSignal" text,
+    "Weight"            integer                  NOT NULL DEFAULT 0,
+    "ParentSkillId"     uuid,
+    "CreatedAt"         timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"         timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"         boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"         timestamp with time zone,
+    CONSTRAINT "PK_CraftSkills"               PRIMARY KEY ("Id"),
+    CONSTRAINT "FK_CraftSkills_CraftDomains"  FOREIGN KEY ("CraftDomainId") REFERENCES "CraftDomains" ("Id") ON DELETE CASCADE,
+    CONSTRAINT "FK_CraftSkills_ParentSkill"   FOREIGN KEY ("ParentSkillId")  REFERENCES "CraftSkills"  ("Id")
+);
+
+CREATE TABLE IF NOT EXISTS "CraftPrinciples" (
+    "Id"             uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "CraftDomainId"  uuid                     NOT NULL,
+    "SkillId"        uuid,
+    "Title"          character varying(300)   NOT NULL,
+    "Body"           text                     NOT NULL,
+    "Example"        text,
+    "CounterExample" text,
+    "Author"         character varying(100),
+    "SourceUrl"      character varying(500),
+    "Kind"           integer                  NOT NULL DEFAULT 0,
+    "Importance"     integer                  NOT NULL DEFAULT 0,
+    "Tags"           jsonb,
+    "Embedding"      vector(1536),
+    "CreatedAt"      timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"      timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"      boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"      timestamp with time zone,
+    CONSTRAINT "PK_CraftPrinciples"              PRIMARY KEY ("Id"),
+    CONSTRAINT "FK_CraftPrinciples_CraftDomains" FOREIGN KEY ("CraftDomainId") REFERENCES "CraftDomains" ("Id") ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS "CraftSources" (
+    "Id"            uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "CraftDomainId" uuid                     NOT NULL,
+    "Title"         character varying(500)   NOT NULL,
+    "Author"        character varying(200),
+    "Kind"          integer                  NOT NULL DEFAULT 0,
+    "Status"        integer                  NOT NULL DEFAULT 0,
+    "Url"           character varying(2000),
+    "RawContent"    text,
+    "ContentLength" integer                  NOT NULL DEFAULT 0,
+    "IngestedAt"    timestamp with time zone,
+    "ErrorMessage"  text,
+    "Metadata"      jsonb,
+    "CreatedAt"     timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"     timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"     boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"     timestamp with time zone,
+    CONSTRAINT "PK_CraftSources"             PRIMARY KEY ("Id"),
+    CONSTRAINT "FK_CraftSources_CraftDomains" FOREIGN KEY ("CraftDomainId") REFERENCES "CraftDomains" ("Id") ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS "CraftInsights" (
+    "Id"               uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "SourceId"         uuid                     NOT NULL,
+    "Title"            character varying(300)   NOT NULL,
+    "Content"          text                     NOT NULL,
+    "Quote"            text,
+    "PageOrTimestamp"  integer,
+    "Embedding"        vector(1536),
+    "Quality"          integer                  NOT NULL DEFAULT 0,
+    "CreatedAt"        timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"        timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"        boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"        timestamp with time zone,
+    CONSTRAINT "PK_CraftInsights"              PRIMARY KEY ("Id"),
+    CONSTRAINT "FK_CraftInsights_CraftSources" FOREIGN KEY ("SourceId") REFERENCES "CraftSources" ("Id") ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS "CraftLessons" (
+    "Id"                   uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "CraftDomainId"        uuid                     NOT NULL,
+    "SkillId"              uuid,
+    "Title"                character varying(300)   NOT NULL,
+    "Summary"              text                     NOT NULL,
+    "Content"              text                     NOT NULL,
+    "Format"               integer                  NOT NULL DEFAULT 0,
+    "Level"                integer                  NOT NULL DEFAULT 0,
+    "EstimatedMinutes"     integer                  NOT NULL DEFAULT 0,
+    "OrderIndex"           integer                  NOT NULL DEFAULT 0,
+    "MasterExamples"       text[],
+    "MasterPractitioners"  text[],
+    "Evidence"             jsonb,
+    "PersonalizedPrompt"   text,
+    "Prerequisites"        text[],
+    "RelatedSkills"        text[],
+    "Embedding"            vector(1536),
+    "CreatedAt"            timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"            timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"            boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"            timestamp with time zone,
+    CONSTRAINT "PK_CraftLessons"               PRIMARY KEY ("Id"),
+    CONSTRAINT "FK_CraftLessons_CraftDomains"  FOREIGN KEY ("CraftDomainId") REFERENCES "CraftDomains" ("Id") ON DELETE CASCADE,
+    CONSTRAINT "FK_CraftLessons_CraftSkills"   FOREIGN KEY ("SkillId")       REFERENCES "CraftSkills"  ("Id")
+);
+
+CREATE TABLE IF NOT EXISTS "CraftMasters" (
+    "Id"             uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "Name"           character varying(200)   NOT NULL,
+    "Domains"        text[],
+    "Bio"            character varying(500),
+    "SignatureStyle" character varying(2000),
+    "NotableWorks"   text[],
+    "Techniques"     text[],
+    "Analysis"       jsonb,
+    "StyleEmbedding" vector(1536),
+    "CreatedAt"      timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"      timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"      boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"      timestamp with time zone,
+    CONSTRAINT "PK_CraftMasters" PRIMARY KEY ("Id")
+);
+
+CREATE TABLE IF NOT EXISTS "CraftObservations" (
+    "Id"              uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "UserId"          uuid                     NOT NULL,
+    "ContentId"       uuid,
+    "DomainKey"       character varying(100)   NOT NULL,
+    "Type"            integer                  NOT NULL DEFAULT 0,
+    "Action"          integer                  NOT NULL DEFAULT 0,
+    "SuccessMetric"   numeric,
+    "MetricName"      text,
+    "Signals"         jsonb,
+    "Features"        jsonb,
+    "Context"         jsonb,
+    "DetectedPattern" text,
+    "Embedding"       vector(1536),
+    "CreatedAt"       timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"       timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"       boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"       timestamp with time zone,
+    CONSTRAINT "PK_CraftObservations"         PRIMARY KEY ("Id"),
+    CONSTRAINT "FK_CraftObservations_Users"   FOREIGN KEY ("UserId") REFERENCES "Users" ("Id") ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS "UserCraftProfiles" (
+    "Id"                uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "UserId"            uuid                     NOT NULL,
+    "PrimaryDomain"     character varying(100)   NOT NULL,
+    "FocusDomains"      text[],
+    "DomainScores"      jsonb,
+    "CraftLevel"        integer                  NOT NULL DEFAULT 0,
+    "TotalCraftPoints"  integer                  NOT NULL DEFAULT 0,
+    "LearningStreakDays" integer                 NOT NULL DEFAULT 0,
+    "LastAnalyzedAt"    timestamp with time zone,
+    "LastCoachedAt"     timestamp with time zone,
+    "CreatedAt"         timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"         timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"         boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"         timestamp with time zone,
+    CONSTRAINT "PK_UserCraftProfiles"       PRIMARY KEY ("Id"),
+    CONSTRAINT "FK_UserCraftProfiles_Users" FOREIGN KEY ("UserId") REFERENCES "Users" ("Id") ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS "UserCraftSkillScore" (
+    "Id"                  uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "UserId"              uuid                     NOT NULL,
+    "SkillId"             uuid                     NOT NULL,
+    "Score"               numeric                  NOT NULL DEFAULT 0,
+    "SampleSize"          integer                  NOT NULL DEFAULT 0,
+    "Confidence"          numeric                  NOT NULL DEFAULT 0,
+    "LastUpdated"         timestamp with time zone NOT NULL DEFAULT NOW(),
+    "Evidence"            jsonb,
+    "UserCraftProfileId"  uuid,
+    "CreatedAt"           timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"           timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"           boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"           timestamp with time zone,
+    CONSTRAINT "PK_UserCraftSkillScore"                  PRIMARY KEY ("Id"),
+    CONSTRAINT "FK_UserCraftSkillScore_CraftSkills"      FOREIGN KEY ("SkillId")            REFERENCES "CraftSkills"      ("Id") ON DELETE CASCADE,
+    CONSTRAINT "FK_UserCraftSkillScore_UserCraftProfiles" FOREIGN KEY ("UserCraftProfileId") REFERENCES "UserCraftProfiles" ("Id"),
+    CONSTRAINT "FK_UserCraftSkillScore_Users"            FOREIGN KEY ("UserId")             REFERENCES "Users"            ("Id") ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS "CraftCoachingSessions" (
+    "Id"                  uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "UserId"              uuid                     NOT NULL,
+    "ContentId"           uuid,
+    "DomainKey"           character varying(100)   NOT NULL,
+    "Trigger"             integer                  NOT NULL DEFAULT 0,
+    "Input"               text                     NOT NULL DEFAULT '',
+    "Context"             text,
+    "Output"              jsonb,
+    "OverallScore"        numeric,
+    "Summary"             text,
+    "AppliedAt"           timestamp with time zone,
+    "AppliedImpact"       numeric,
+    "UserCraftProfileId"  uuid,
+    "CreatedAt"           timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"           timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"           boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"           timestamp with time zone,
+    CONSTRAINT "PK_CraftCoachingSessions"                    PRIMARY KEY ("Id"),
+    CONSTRAINT "FK_CraftCoachingSessions_UserCraftProfiles"  FOREIGN KEY ("UserCraftProfileId") REFERENCES "UserCraftProfiles" ("Id"),
+    CONSTRAINT "FK_CraftCoachingSessions_Users"              FOREIGN KEY ("UserId")             REFERENCES "Users"            ("Id") ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS "CraftCoachingSuggestions" (
+    "Id"               uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "SessionId"        uuid                     NOT NULL,
+    "SkillKey"         character varying(100)   NOT NULL,
+    "Kind"             integer                  NOT NULL DEFAULT 0,
+    "Title"            character varying(300)   NOT NULL,
+    "Detail"           text                     NOT NULL DEFAULT '',
+    "Example"          text,
+    "Priority"         integer                  NOT NULL DEFAULT 0,
+    "MasterExamples"   text[],
+    "Citations"        text[],
+    "Accepted"         boolean                  NOT NULL DEFAULT false,
+    "Dismissed"        boolean                  NOT NULL DEFAULT false,
+    "CreatedAt"        timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"        timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"        boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"        timestamp with time zone,
+    CONSTRAINT "PK_CraftCoachingSuggestions"                PRIMARY KEY ("Id"),
+    CONSTRAINT "FK_CraftCoachingSuggestions_CoachingSessions" FOREIGN KEY ("SessionId") REFERENCES "CraftCoachingSessions" ("Id") ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS "CraftLessonCompletions" (
+    "Id"            uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "LessonId"      uuid                     NOT NULL,
+    "UserId"        uuid                     NOT NULL,
+    "Score"         numeric,
+    "Applied"       boolean                  NOT NULL DEFAULT false,
+    "AppliedImpact" numeric,
+    "CompletedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "CreatedAt"     timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"     timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"     boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"     timestamp with time zone,
+    CONSTRAINT "PK_CraftLessonCompletions"              PRIMARY KEY ("Id"),
+    CONSTRAINT "FK_CraftLessonCompletions_CraftLessons" FOREIGN KEY ("LessonId") REFERENCES "CraftLessons" ("Id") ON DELETE CASCADE
+);
+
+-- ---------------------------------------------------------------------------
+-- AI data query / registry tables
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS "DataQueries" (
+    "Id"           uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "UserId"       uuid                     NOT NULL,
+    "ConversationId" uuid,
+    "Prompt"       text                     NOT NULL,
+    "Intent"       text                     NOT NULL,
+    "Sources"      text[],
+    "Filters"      jsonb,
+    "Result"       jsonb,
+    "OutputBlocks" jsonb,
+    "LatencyMs"    integer                  NOT NULL DEFAULT 0,
+    "TokenUsage"   integer                  NOT NULL DEFAULT 0,
+    "RowsReturned" integer                  NOT NULL DEFAULT 0,
+    "Status"       integer                  NOT NULL DEFAULT 0,
+    "CreatedAt"    timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"    timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"    boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"    timestamp with time zone,
+    CONSTRAINT "PK_DataQueries" PRIMARY KEY ("Id")
+);
+
+CREATE TABLE IF NOT EXISTS "DataQueryTemplates" (
+    "Id"          uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "Title"       character varying(200)   NOT NULL,
+    "Prompt"      text                     NOT NULL,
+    "Description" text,
+    "Category"    character varying(50)    NOT NULL,
+    "Sources"     text[],
+    "SortOrder"   integer                  NOT NULL DEFAULT 0,
+    "CreatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"   boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"   timestamp with time zone,
+    CONSTRAINT "PK_DataQueryTemplates" PRIMARY KEY ("Id")
+);
+
+CREATE TABLE IF NOT EXISTS "DataSourceRegistries" (
+    "Id"           uuid                     NOT NULL DEFAULT uuid_generate_v4(),
+    "Key"          character varying(80)    NOT NULL,
+    "Name"         character varying(200)   NOT NULL,
+    "Description"  character varying(1000),
+    "Category"     character varying(100)   NOT NULL,
+    "Capabilities" text[],
+    "Metrics"      text[],
+    "Dimensions"   text[],
+    "SchemaHint"   jsonb,
+    "IsEnabled"    boolean                  NOT NULL DEFAULT true,
+    "CreatedAt"    timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"    timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"    boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"    timestamp with time zone,
+    CONSTRAINT "PK_DataSourceRegistries" PRIMARY KEY ("Id")
+);
+
+-- ---------------------------------------------------------------------------
+-- Assistant tables (lowercase snake_case — mapped explicitly in EF Core
+-- OnModelCreating and used by raw SQL in PgVectorStore / EnsureAssistantSchema)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS assistant_conversations (
+    "Id"                      uuid                     PRIMARY KEY DEFAULT uuid_generate_v4(),
+    "UserId"                  uuid                     NOT NULL,
+    "Title"                   character varying(255)   NOT NULL DEFAULT '',
+    "Channel"                 integer                  NOT NULL DEFAULT 0,
+    "Persona"                 integer                  NOT NULL DEFAULT 0,
+    "IsVoiceEnabled"          boolean                  NOT NULL DEFAULT true,
+    "IsWebGroundingEnabled"   boolean                  NOT NULL DEFAULT true,
+    "IsLearningEnabled"       boolean                  NOT NULL DEFAULT true,
+    "VoiceId"                 text,
+    "SystemPromptOverride"    text,
+    "MessageCount"            integer                  NOT NULL DEFAULT 0,
+    "TokenUsage"              integer                  NOT NULL DEFAULT 0,
+    "LastMessageAt"           timestamp with time zone NOT NULL DEFAULT NOW(),
+    "CreatedAt"               timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"               timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"               boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"               timestamp with time zone
+);
+
+CREATE TABLE IF NOT EXISTS assistant_messages (
+    "Id"               uuid                     PRIMARY KEY DEFAULT uuid_generate_v4(),
+    "ConversationId"   uuid                     NOT NULL,
+    "UserId"           uuid,
+    "Role"             integer                  NOT NULL DEFAULT 0,
+    "Content"          text                     NOT NULL DEFAULT '',
+    "AudioUrl"         text,
+    "AudioDurationMs"  integer,
+    "Transcript"       text,
+    "PromptTokens"     integer                  NOT NULL DEFAULT 0,
+    "CompletionTokens" integer                  NOT NULL DEFAULT 0,
+    "LatencyMs"        integer                  NOT NULL DEFAULT 0,
+    "Citations"        jsonb,
+    "ToolCalls"        jsonb,
+    "Metadata"         jsonb,
+    "Status"           integer                  NOT NULL DEFAULT 1,
+    "CreatedAt"        timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"        timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"        boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"        timestamp with time zone,
+    CONSTRAINT "FK_assistant_messages_conv" FOREIGN KEY ("ConversationId")
+        REFERENCES assistant_conversations ("Id") ON DELETE CASCADE
+);
+
+-- vector(1536) for OpenAI text-embedding-3-small; adjust dimension for other models.
+CREATE TABLE IF NOT EXISTS assistant_knowledge (
+    "Id"          uuid                     PRIMARY KEY DEFAULT uuid_generate_v4(),
+    "Title"       character varying(500)   NOT NULL DEFAULT '',
+    "Content"     text                     NOT NULL DEFAULT '',
+    "ContentHash" text                     NOT NULL DEFAULT '',
+    "Source"      character varying(100)   NOT NULL DEFAULT 'wiseravenshare',
+    "SourceUrl"   character varying(2000),
+    "SourceId"    character varying(500),
+    "Category"    character varying(100),
+    "Tags"        text[],
+    "IsPublic"    boolean                  NOT NULL DEFAULT true,
+    "IsApproved"  boolean                  NOT NULL DEFAULT false,
+    "ApprovedBy"  uuid,
+    "Metadata"    jsonb,
+    "TokenCount"  integer                  NOT NULL DEFAULT 0,
+    "embedding"   vector(1536),
+    "CreatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"   boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"   timestamp with time zone
+);
+
+CREATE TABLE IF NOT EXISTS assistant_learning_samples (
+    "Id"                 uuid                     PRIMARY KEY DEFAULT uuid_generate_v4(),
+    "Source"             integer                  NOT NULL DEFAULT 0,
+    "Status"             integer                  NOT NULL DEFAULT 0,
+    "UserPrompt"         text                     NOT NULL DEFAULT '',
+    "AssistantResponse"  text,
+    "IdealResponse"      text,
+    "Context"            text,
+    "Metadata"           jsonb,
+    "ContentHash"        text,
+    "QualityScore"       real,
+    "ConversationId"     uuid,
+    "MessageId"          uuid,
+    "SourceUserId"       uuid,
+    "UsedInTrainingAt"   timestamp with time zone,
+    "TrainingBatchId"    text,
+    "CreatedAt"          timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"          timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"          boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"          timestamp with time zone
+);
+
+CREATE TABLE IF NOT EXISTS assistant_feedback (
+    "Id"                uuid                     PRIMARY KEY DEFAULT uuid_generate_v4(),
+    "MessageId"         uuid                     NOT NULL,
+    "UserId"            uuid,
+    "Vote"              integer                  NOT NULL DEFAULT 0,
+    "Rating"            integer,
+    "Comment"           character varying(2000),
+    "CorrectedResponse" text,
+    -- EF Core maps IsProcessed -> "IsUsedInTraining" (see ApplicationDbContext.OnModelCreating)
+    "IsUsedInTraining"  boolean                  NOT NULL DEFAULT false,
+    "CreatedAt"         timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"         timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"         boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"         timestamp with time zone,
+    CONSTRAINT "FK_assistant_feedback_messages" FOREIGN KEY ("MessageId")
+        REFERENCES assistant_messages ("Id") ON DELETE CASCADE
+);
+
+-- ---------------------------------------------------------------------------
+-- Indexes
+-- ---------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS "IX_AssistantConversations_UserId"      ON assistant_conversations ("UserId");
+CREATE INDEX IF NOT EXISTS "IX_AssistantMessages_ConversationId"   ON assistant_messages      ("ConversationId");
+CREATE INDEX IF NOT EXISTS "IX_AssistantFeedback_MessageId"        ON assistant_feedback      ("MessageId");
+
+-- Vector similarity indexes (HNSW — fast approximate nearest-neighbour)
+CREATE INDEX IF NOT EXISTS "IX_assistant_knowledge_embedding"      ON assistant_knowledge      USING hnsw (embedding vector_cosine_ops);
+CREATE INDEX IF NOT EXISTS "IX_CraftPrinciples_Embedding"          ON "CraftPrinciples"        USING hnsw ("Embedding" vector_cosine_ops);
+CREATE INDEX IF NOT EXISTS "IX_CraftInsights_Embedding"            ON "CraftInsights"          USING hnsw ("Embedding" vector_cosine_ops);
+CREATE INDEX IF NOT EXISTS "IX_CraftLessons_Embedding"             ON "CraftLessons"           USING hnsw ("Embedding" vector_cosine_ops);
+
+CREATE INDEX IF NOT EXISTS "IX_CraftCoachingSessions_UserId"           ON "CraftCoachingSessions"  ("UserId");
+CREATE INDEX IF NOT EXISTS "IX_CraftCoachingSessions_UserCraftProfileId" ON "CraftCoachingSessions" ("UserCraftProfileId");
+CREATE INDEX IF NOT EXISTS "IX_CraftCoachingSuggestions_SessionId"     ON "CraftCoachingSuggestions" ("SessionId");
+CREATE INDEX IF NOT EXISTS "IX_CraftInsights_SourceId"                 ON "CraftInsights"          ("SourceId");
+CREATE INDEX IF NOT EXISTS "IX_CraftLessonCompletions_LessonId"        ON "CraftLessonCompletions" ("LessonId");
+CREATE INDEX IF NOT EXISTS "IX_CraftLessons_CraftDomainId"             ON "CraftLessons"           ("CraftDomainId");
+CREATE INDEX IF NOT EXISTS "IX_CraftLessons_SkillId"                   ON "CraftLessons"           ("SkillId");
+CREATE INDEX IF NOT EXISTS "IX_CraftObservations_UserId"               ON "CraftObservations"      ("UserId");
+CREATE INDEX IF NOT EXISTS "IX_CraftPrinciples_CraftDomainId"          ON "CraftPrinciples"        ("CraftDomainId");
+CREATE INDEX IF NOT EXISTS "IX_CraftSkills_CraftDomainId"              ON "CraftSkills"            ("CraftDomainId");
+CREATE INDEX IF NOT EXISTS "IX_CraftSkills_ParentSkillId"              ON "CraftSkills"            ("ParentSkillId");
+CREATE INDEX IF NOT EXISTS "IX_CraftSources_CraftDomainId"             ON "CraftSources"           ("CraftDomainId");
+CREATE INDEX IF NOT EXISTS "IX_UserCraftProfiles_UserId"               ON "UserCraftProfiles"      ("UserId");
+CREATE INDEX IF NOT EXISTS "IX_UserCraftSkillScore_SkillId"            ON "UserCraftSkillScore"    ("SkillId");
+CREATE INDEX IF NOT EXISTS "IX_UserCraftSkillScore_UserCraftProfileId" ON "UserCraftSkillScore"    ("UserCraftProfileId");
+CREATE INDEX IF NOT EXISTS "IX_UserCraftSkillScore_UserId"             ON "UserCraftSkillScore"    ("UserId");

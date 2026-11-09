@@ -9,6 +9,16 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer, TextIteratorStreamer
 
 
+def _resolve_model_source() -> str:
+    model_path = os.getenv("MODEL_PATH", "").strip()
+    if model_path:
+        model_path_obj = Path(model_path)
+        if not model_path_obj.exists():
+            raise FileNotFoundError(f"MODEL_PATH does not exist: {model_path_obj}")
+        return str(model_path_obj)
+    return os.getenv("MODEL_ID", "distilgpt2")
+
+
 def _select_device() -> str:
     if os.getenv("FORCE_CPU", "").strip().lower() in {"1", "true", "yes"}:
         return "cpu"
@@ -24,7 +34,7 @@ def _select_device() -> str:
 class GPT(torch.nn.Module):
     def __init__(self, model_id: str | None = None) -> None:
         super().__init__()
-        self.model_id = model_id or os.getenv("MODEL_ID", "distilgpt2")
+        self.model_id = model_id or _resolve_model_source()
         self.device_name = _select_device()
         dtype = torch.float16 if self.device_name == "cuda" else torch.float32
 
@@ -65,7 +75,7 @@ class GPT(torch.nn.Module):
 
 class LlmModel:
     def __init__(self) -> None:
-        self.model_id = os.getenv("MODEL_ID", "distilgpt2")
+        self.model_id = _resolve_model_source()
         self.device = _select_device()
         dtype = torch.float16 if self.device == "cuda" else torch.float32
 

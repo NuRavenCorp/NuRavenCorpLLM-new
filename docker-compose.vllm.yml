@@ -18,6 +18,7 @@ services:
       - "8001:8000"
     volumes:
       - hf_cache:/root/.cache/huggingface
+      - ./models:/models:ro
     gpus: all
 
   tentacle-wiseravenshare:

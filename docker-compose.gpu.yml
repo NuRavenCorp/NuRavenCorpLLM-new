@@ -23,6 +23,7 @@ services:
     environment:
       - CUDA_VISIBLE_DEVICES=0
       - MODEL_ID=distilgpt2
+      - MODEL_PATH=${MODEL_PATH:-}
       - HF_HOME=/workspace/.cache/huggingface
       - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
     expose:
@@ -30,6 +31,7 @@ services:
     gpus: all
     volumes:
       - hf_cache:/workspace/.cache/huggingface
+      - ./models:/models:ro
     deploy:
       resources:
         reservations:
@@ -50,6 +52,7 @@ services:
     environment:
       - CUDA_VISIBLE_DEVICES=1
       - MODEL_ID=distilgpt2
+      - MODEL_PATH=${MODEL_PATH:-}
       - HF_HOME=/workspace/.cache/huggingface
       - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
     expose:
@@ -57,6 +60,7 @@ services:
     gpus: all
     volumes:
       - hf_cache:/workspace/.cache/huggingface
+      - ./models:/models:ro
     deploy:
       resources:
         reservations:
