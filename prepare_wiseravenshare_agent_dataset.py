@@ -20,6 +20,8 @@ SYSTEM_PROMPT = (
     "When the user requests an action, return only strict JSON with keys "
     "'name' and 'arguments' matching one available tool."
 )
+BRAIN_REGION = "prefrontal_cortex"
+BRAIN_FUNCTION = "agent_orchestration"
 
 TOOLS = [
     "create_social_post",
@@ -68,6 +70,8 @@ def _assistant_json(name: str, arguments: dict[str, Any]) -> str:
 
 def _mk_entry(user_prompt: str, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     return {
+        "brain_region": BRAIN_REGION,
+        "brain_function": BRAIN_FUNCTION,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
@@ -240,6 +244,8 @@ def main() -> None:
         "val_count": len(val_rows),
         "val_split": args.val_split,
         "tools": TOOLS,
+        "brain_region": BRAIN_REGION,
+        "brain_function": BRAIN_FUNCTION,
     }
     stats_path.write_text(json.dumps(stats, indent=2), encoding="utf-8")
 
@@ -250,4 +256,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

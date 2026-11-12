@@ -25,8 +25,11 @@ Environment:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
+from datetime import datetime, timezone
+from pathlib import Path
 
 # Must be set before any trl/transformers import to prevent wandb's protobuf import
 # from crashing on Python 3.14 (google-protobuf metaclass incompatibility).
@@ -109,6 +112,24 @@ def parse_args() -> argparse.Namespace:
             "Allow transformers/accelerate to offload some modules to CPU when VRAM is too tight. "
             "Keeps training possible on constrained setups but is slower."
         ),
+    )
+    p.add_argument(
+        "--brain-region",
+        type=str,
+        default="cortex",
+        help="Logical brain region attribution for this training run (e.g. prefrontal_cortex, cerebellum).",
+    )
+    p.add_argument(
+        "--brain-function",
+        type=str,
+        default="general",
+        help="Functional attribution for this run (e.g. reasoning, motor_control, memory, orchestration).",
+    )
+    p.add_argument(
+        "--session-manifest",
+        type=str,
+        default="",
+        help="Optional explicit path for training session manifest JSON. Defaults to <output_dir>/session_manifest.json.",
     )
     p.add_argument("--no-canary",   action="store_true",
                    help="Skip runtime training canary (loss/NaN guard).")
@@ -313,6 +334,14 @@ def main() -> None:
     # 5f. Training config
     # ----------------------------------------------------------
     os.makedirs(args.output_dir, exist_ok=True)
+    manifest_path = _write_session_manifest(
+        args=args,
+        dataset_size=len(dataset),
+        max_steps=max_steps,
+        batch_size=batch_size,
+        grad_accum=grad_accum,
+    )
+    print(f"Training session manifest: {manifest_path}", flush=True)
 
     bf16  = USE_GPU and torch.cuda.is_bf16_supported()
     fp16  = USE_GPU and not bf16
@@ -406,6 +435,40 @@ def main() -> None:
     # ----------------------------------------------------------
     if not args.no_canary:
         _verify_saved_adapter(args.output_dir, tokenizer)
+
+
+def _write_session_manifest(
+    args: argparse.Namespace,
+    dataset_size: int,
+    max_steps: int,
+    batch_size: int,
+    grad_accum: int,
+) -> str:
+    manifest_path = args.session_manifest.strip() or str(Path(args.output_dir) / "session_manifest.json")
+    payload = {
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "brain_region": args.brain_region.strip() or "cortex",
+        "brain_function": args.brain_function.strip() or "general",
+        "model_id": args.model_id,
+        "dataset_id": args.dataset_id,
+        "mistake_dataset": args.mistake_dataset or None,
+        "mistake_multiplier": int(args.mistake_multiplier),
+        "output_dir": args.output_dir,
+        "max_steps": int(max_steps),
+        "batch_size": int(batch_size),
+        "gradient_accumulation": int(grad_accum),
+        "effective_batch_size": int(batch_size * grad_accum),
+        "max_seq_len": int(args.max_seq_len),
+        "learning_rate": float(args.lr),
+        "device": DEVICE,
+        "use_gpu": bool(USE_GPU),
+        "use_4bit": bool(USE_4BIT),
+        "dataset_examples": int(dataset_size),
+    }
+    manifest_file = Path(manifest_path)
+    manifest_file.parent.mkdir(parents=True, exist_ok=True)
+    manifest_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return str(manifest_file)
 
 
 def _verify_saved_adapter(adapter_dir: str, tokenizer: AutoTokenizer) -> None:

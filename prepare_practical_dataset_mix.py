@@ -52,6 +52,8 @@ SYSTEM_PROMPTS = {
 LANES: dict[str, dict[str, Any]] = {
     "agentic": {
         "domain": "coding",
+        "brain_region": "prefrontal_cortex",
+        "brain_function": "planning_and_problem_solving",
         "candidates": [
             "mlabonne/agentic-coding-dataset",
             "sahil2801/CodeAlpaca-20k",
@@ -59,6 +61,8 @@ LANES: dict[str, dict[str, Any]] = {
     },
     "swe": {
         "domain": "swe",
+        "brain_region": "frontal_cortex",
+        "brain_function": "execution_and_debugging",
         "candidates": [
             "nebius/SWE-rebench-V2",
             "nebius/SWE-rebench",
@@ -67,6 +71,8 @@ LANES: dict[str, dict[str, Any]] = {
     },
     "frontend": {
         "domain": "frontend",
+        "brain_region": "parietal_cortex",
+        "brain_function": "spatial_ui_composition",
         "candidates": [
             "Reubencf/frontend-coding",
         ],
@@ -167,7 +173,13 @@ def _sample_lane(lane: str, max_examples: int, seed: int) -> tuple[str, list[dic
         if key in seen:
             continue
         seen.add(key)
-        out.append({"messages": messages, "_lane": lane, "_dataset": dataset_id})
+        out.append({
+            "messages": messages,
+            "_lane": lane,
+            "_dataset": dataset_id,
+            "brain_region": LANES[lane]["brain_region"],
+            "brain_function": LANES[lane]["brain_function"],
+        })
 
     return dataset_id, out
 
@@ -176,7 +188,12 @@ def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as f:
         for row in rows:
-            f.write(json.dumps({"messages": row["messages"]}, ensure_ascii=False) + "\n")
+            payload = {"messages": row["messages"]}
+            if row.get("brain_region"):
+                payload["brain_region"] = row["brain_region"]
+            if row.get("brain_function"):
+                payload["brain_function"] = row["brain_function"]
+            f.write(json.dumps(payload, ensure_ascii=False) + "\n")
 
 
 def parse_args() -> argparse.Namespace:
@@ -206,6 +223,8 @@ def main() -> None:
         stats["lanes"][lane] = {
             "dataset_id": dataset_id,
             "count": len(rows),
+            "brain_region": LANES[lane]["brain_region"],
+            "brain_function": LANES[lane]["brain_function"],
         }
         all_rows.extend(rows)
         print(f"{lane}: {len(rows)} examples from {dataset_id}", flush=True)
