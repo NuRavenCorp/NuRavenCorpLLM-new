@@ -31,6 +31,8 @@ try {
         "--max-steps", "$maxSteps",
         "--max-seq-len", "768",
         "--grad-accum", "8",
+        "--brain-region", "prefrontal_cortex",
+        "--brain-function", "agent_orchestration",
         "--allow-cpu-offload"
     )
 
