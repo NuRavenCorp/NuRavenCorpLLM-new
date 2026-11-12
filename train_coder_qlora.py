@@ -1,18 +1,18 @@
 """
-train_coder_qlora.py — QLoRA fine-tune Qwen2.5-Coder-7B-Instruct on Python instructions.
+train_coder_qlora.py — QLoRA fine-tune Qwen2.5-Coder-7B-Instruct with an 8GB-safe recipe.
 
-GPU (8GB+):  Automatically uses 4-bit NF4 quantization + bfloat16 compute.
+GPU (8GB):   4-bit NF4 + double quant, LoRA rank 16 on attention projections only.
 CPU:         Runs a smoke-test (max_steps=5) to validate the pipeline end-to-end.
 
 Usage:
     # CPU smoke-test (validates pipeline, ~minutes per step):
     python train_coder_qlora.py
 
-    # GPU fast run (100 steps, ~2–3 h on single T4/A10):
-    python train_coder_qlora.py --max-steps 100
+    # GPU smoke-test:
+    python train_coder_qlora.py --max-steps 10
 
-    # GPU full run (1000 steps):
-    python train_coder_qlora.py --max-steps 1000 --output-dir ./qwen-coder-qlora-full
+    # GPU starter run:
+    python train_coder_qlora.py --max-steps 500 --output-dir ./qwen-coder-rtx4000
 
     # Resume from a checkpoint:
     python train_coder_qlora.py --resume-from ./qwen-coder-qlora/checkpoint-50
@@ -44,7 +44,10 @@ def _cuda_is_usable() -> bool:
     """Return True only if a supported CUDA GPU is present."""
     if not torch.cuda.is_available():
         return False
-    cc = torch.cuda.get_device_capability(0)
+    try:
+        cc = torch.cuda.get_device_capability(0)
+    except Exception:
+        return False
     cc_val = cc[0] * 10 + cc[1]
     supported = [int(arch.replace("sm_", "")) for arch in torch.cuda.get_arch_list() if arch.startswith("sm_")]
     return any(s <= cc_val for s in supported)
@@ -72,18 +75,41 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--dataset-id",  default="iamtarun/python_code_instructions_18k_alpaca",
                    help="HuggingFace dataset ID OR path to a local .jsonl file "
                         "(e.g. ./data/finetune/combined_train.jsonl).")
-    p.add_argument("--output-dir",  default="./qwen-coder-qlora")
+    p.add_argument("--output-dir",  default="./qwen-coder-rtx4000")
     p.add_argument("--max-steps",   type=int, default=None,
-                   help="Override step count. Defaults to 5 on CPU, 100 on GPU.")
+                   help="Override step count. Defaults to 5 on CPU, 500 on GPU.")
     p.add_argument("--lora-rank",   type=int, default=16)
     p.add_argument("--lora-alpha",  type=int, default=32)
     p.add_argument("--lr",          type=float, default=2e-4)
     p.add_argument("--batch-size",  type=int, default=None,
-                   help="Per-device batch size. Defaults to 1 on CPU, 2 on GPU.")
+                   help="Per-device batch size. Defaults to 1 on CPU, 1 on GPU.")
     p.add_argument("--grad-accum",  type=int, default=None,
-                   help="Gradient accumulation steps. Defaults to 1 on CPU, 4 on GPU.")
-    p.add_argument("--max-seq-len", type=int, default=512)
+                   help="Gradient accumulation steps. Defaults to 1 on CPU, 8 on GPU.")
+    p.add_argument("--max-seq-len", type=int, default=768)
     p.add_argument("--resume-from", type=str, default=None)
+    p.add_argument(
+        "--mistake-dataset",
+        type=str,
+        default="",
+        help=(
+            "Optional local JSON/JSONL mistake-replay dataset (from failed evals). "
+            "When provided, it is merged with the base dataset."
+        ),
+    )
+    p.add_argument(
+        "--mistake-multiplier",
+        type=int,
+        default=3,
+        help="How many times to upsample mistake examples when --mistake-dataset is used.",
+    )
+    p.add_argument(
+        "--allow-cpu-offload",
+        action="store_true",
+        help=(
+            "Allow transformers/accelerate to offload some modules to CPU when VRAM is too tight. "
+            "Keeps training possible on constrained setups but is slower."
+        ),
+    )
     p.add_argument("--no-canary",   action="store_true",
                    help="Skip runtime training canary (loss/NaN guard).")
     return p.parse_args()
@@ -92,7 +118,7 @@ def parse_args() -> argparse.Namespace:
 # 3. Imports (deferred to avoid slow startup on CPU)
 # ============================================================
 
-from datasets import load_dataset                                          # noqa: E402
+from datasets import concatenate_datasets, load_dataset                    # noqa: E402
 from peft import LoraConfig, TaskType, get_peft_model, prepare_model_for_kbit_training  # noqa: E402
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig  # noqa: E402
 
@@ -141,26 +167,62 @@ def _format_example(example: dict, tokenizer: AutoTokenizer) -> dict:
     return {"text": text}
 
 
-def load_and_format(dataset_id: str, tokenizer: AutoTokenizer) -> "datasets.Dataset":
-    """Load from a HuggingFace ID or a local JSONL file, then apply chat template."""
-    import os
+def _load_raw_dataset(dataset_id: str):
+    """Load from a HuggingFace ID or a local JSON/JSONL file."""
     from pathlib import Path
 
     local_path = Path(dataset_id)
     if local_path.suffix in {".jsonl", ".json"} and local_path.exists():
         print(f"Loading local dataset: {local_path}", flush=True)
-        dataset = load_dataset("json", data_files=str(local_path), split="train")
-    else:
-        print(f"Loading dataset: {dataset_id}", flush=True)
-        dataset = load_dataset(dataset_id, split="train")
+        return load_dataset("json", data_files=str(local_path), split="train")
 
+    print(f"Loading dataset: {dataset_id}", flush=True)
+    return load_dataset(dataset_id, split="train")
+
+
+def _format_dataset(dataset, tokenizer: AutoTokenizer, label: str):
     dataset = dataset.map(
         lambda ex: _format_example(ex, tokenizer),
         remove_columns=dataset.column_names,
-        desc="Formatting examples",
+        desc=f"Formatting examples ({label})",
     )
-    print(f"Formatted {len(dataset):,} examples.", flush=True)
+    print(f"Formatted {len(dataset):,} examples for {label}.", flush=True)
     return dataset
+
+
+def load_and_format(
+    dataset_id: str,
+    tokenizer: AutoTokenizer,
+    mistake_dataset: str = "",
+    mistake_multiplier: int = 3,
+):
+    """
+    Load and format base dataset, optionally merging a mistake-replay dataset.
+    Mistake examples are upsampled so the model learns faster from prior errors.
+    """
+    base_raw = _load_raw_dataset(dataset_id)
+    base = _format_dataset(base_raw, tokenizer, label="base")
+
+    replay_path = (mistake_dataset or "").strip()
+    if not replay_path:
+        return base
+
+    replay_raw = _load_raw_dataset(replay_path)
+    replay = _format_dataset(replay_raw, tokenizer, label="mistake-replay")
+    if len(replay) == 0:
+        print("[WARN] Mistake dataset is empty; continuing with base dataset only.", flush=True)
+        return base
+
+    repeats = max(1, int(mistake_multiplier))
+    replay_parts = [replay] * repeats
+    replay_upsampled = concatenate_datasets(replay_parts)
+    merged = concatenate_datasets([base, replay_upsampled])
+    print(
+        f"Merged dataset size: base={len(base):,} + "
+        f"mistakes={len(replay):,}x{repeats} => total={len(merged):,}",
+        flush=True,
+    )
+    return merged
 
 # ============================================================
 # 5. Main
@@ -169,20 +231,22 @@ def load_and_format(dataset_id: str, tokenizer: AutoTokenizer) -> "datasets.Data
 def main() -> None:
     args = parse_args()
 
-    max_steps   = args.max_steps   if args.max_steps  is not None else (5 if not USE_GPU else 100)
-    batch_size  = args.batch_size  if args.batch_size is not None else (1 if not USE_GPU else 2)
-    grad_accum  = args.grad_accum  if args.grad_accum is not None else (1 if not USE_GPU else 4)
+    max_steps   = args.max_steps   if args.max_steps  is not None else (5 if not USE_GPU else 500)
+    batch_size  = args.batch_size  if args.batch_size is not None else (1 if not USE_GPU else 1)
+    grad_accum  = args.grad_accum  if args.grad_accum is not None else (1 if not USE_GPU else 8)
 
     # ----------------------------------------------------------
     # 5a. BitsAndBytes config (GPU only)
     # ----------------------------------------------------------
     bnb_config = None
     if USE_4BIT:
+        compute_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
         bnb_config = BitsAndBytesConfig(
             load_in_4bit=True,
             bnb_4bit_quant_type="nf4",
             bnb_4bit_use_double_quant=True,
-            bnb_4bit_compute_dtype=torch.bfloat16,
+            bnb_4bit_compute_dtype=compute_dtype,
+            llm_int8_enable_fp32_cpu_offload=args.allow_cpu_offload,
         )
 
     # ----------------------------------------------------------
@@ -197,7 +261,12 @@ def main() -> None:
     # ----------------------------------------------------------
     # 5c. Dataset
     # ----------------------------------------------------------
-    dataset = load_and_format(args.dataset_id, tokenizer)
+    dataset = load_and_format(
+        args.dataset_id,
+        tokenizer,
+        mistake_dataset=args.mistake_dataset,
+        mistake_multiplier=args.mistake_multiplier,
+    )
 
     # ----------------------------------------------------------
     # 5d. Model
@@ -208,7 +277,9 @@ def main() -> None:
     }
     if bnb_config is not None:
         model_kwargs["quantization_config"] = bnb_config
-        model_kwargs["device_map"] = "auto"
+        # On some 8GB systems, `auto` may place modules on CPU and trigger
+        # a quantizer validation error unless CPU offload is explicitly enabled.
+        model_kwargs["device_map"] = "auto" if args.allow_cpu_offload else {"": 0}
     else:
         model_kwargs["dtype"] = torch.float32
         model_kwargs["low_cpu_mem_usage"] = True
@@ -230,7 +301,6 @@ def main() -> None:
         task_type=TaskType.CAUSAL_LM,
         target_modules=[
             "q_proj", "k_proj", "v_proj", "o_proj",
-            "gate_proj", "up_proj", "down_proj",
         ],
     )
     model = get_peft_model(model, lora_config)
@@ -244,9 +314,9 @@ def main() -> None:
     # ----------------------------------------------------------
     os.makedirs(args.output_dir, exist_ok=True)
 
-    bf16  = USE_GPU
-    fp16  = False
-    optim = "adamw_bnb_8bit" if USE_4BIT else "adamw_torch"
+    bf16  = USE_GPU and torch.cuda.is_bf16_supported()
+    fp16  = USE_GPU and not bf16
+    optim = "paged_adamw_8bit" if USE_4BIT else "adamw_torch"
 
     common_kwargs = dict(
         output_dir=args.output_dir,
@@ -255,9 +325,9 @@ def main() -> None:
         gradient_accumulation_steps=grad_accum,
         learning_rate=args.lr,
         lr_scheduler_type="cosine",
-        warmup_steps=min(10, max(1, max_steps // 20)),
-        logging_steps=1,
-        save_steps=max(10, max_steps // 5),
+        warmup_steps=min(20, max_steps),
+        logging_steps=10,
+        save_steps=100,
         save_total_limit=2,
         bf16=bf16,
         fp16=fp16,

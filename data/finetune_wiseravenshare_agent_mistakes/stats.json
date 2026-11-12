@@ -1,0 +1,6 @@
+{
+  "reports_scanned": 22,
+  "manual_feedback_used": false,
+  "examples": 90,
+  "output": "data\\finetune_wiseravenshare_agent_mistakes\\combined_train.jsonl"
+}

@@ -1,25 +1,31 @@
 services:
   vllm:
-    image: vllm/vllm-openai:latest
-    command:
-      - --model
-      - ${VLLM_MODEL:-TinyLlama/TinyLlama-1.1B-Chat-v1.0}
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8000"
-      - --guided-decoding-backend
-      - ${GUIDED_DECODING_BACKEND:-outlines}
+    image: ollama/ollama:latest
+    container_name: vllm
+    command: serve
     environment:
-      HUGGING_FACE_HUB_TOKEN: ${HF_TOKEN:-}
-      HF_TOKEN: ${HF_TOKEN:-}
-      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+      OLLAMA_ORIGINS: "*"
     ports:
-      - "8001:8000"
+      - "8001:11434"
     volumes:
-      - hf_cache:/root/.cache/huggingface
-      - ./models:/models:ro
-    gpus: all
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list > /dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  ollama-init:
+    image: ollama/ollama:latest
+    depends_on:
+      vllm:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://vllm:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command: ollama pull ${VLLM_MODEL:-llama3.2}
+    restart: "no"
 
   tentacle-wiseravenshare:
     build:
@@ -30,13 +36,16 @@ services:
         APP_UID: ${LOCAL_UID:-1000}
         APP_GID: ${LOCAL_GID:-1000}
     environment:
-      VLLM_BASE_URL: http://vllm:8000/v1
-      VLLM_MODEL: ${VLLM_MODEL:-TinyLlama/TinyLlama-1.1B-Chat-v1.0}
+      VLLM_BASE_URL: http://vllm:11434/v1
+      VLLM_MODEL: ${VLLM_MODEL:-llama3.2}
       GUIDED_DECODING_BACKEND: ${GUIDED_DECODING_BACKEND:-outlines}
       TENANT_ID: wiseravenshare
       PORT: 8000
     depends_on:
-      - vllm
+      vllm:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
     ports:
       - "8101:8000"
 
@@ -49,13 +58,16 @@ services:
         APP_UID: ${LOCAL_UID:-1000}
         APP_GID: ${LOCAL_GID:-1000}
     environment:
-      VLLM_BASE_URL: http://vllm:8000/v1
-      VLLM_MODEL: ${VLLM_MODEL:-TinyLlama/TinyLlama-1.1B-Chat-v1.0}
+      VLLM_BASE_URL: http://vllm:11434/v1
+      VLLM_MODEL: ${VLLM_MODEL:-llama3.2}
       GUIDED_DECODING_BACKEND: ${GUIDED_DECODING_BACKEND:-outlines}
       TENANT_ID: wiseravenstream
       PORT: 8000
     depends_on:
-      - vllm
+      vllm:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
     ports:
       - "8102:8000"
 
@@ -68,15 +80,18 @@ services:
         APP_UID: ${LOCAL_UID:-1000}
         APP_GID: ${LOCAL_GID:-1000}
     environment:
-      VLLM_BASE_URL: http://vllm:8000/v1
-      VLLM_MODEL: ${VLLM_MODEL:-TinyLlama/TinyLlama-1.1B-Chat-v1.0}
+      VLLM_BASE_URL: http://vllm:11434/v1
+      VLLM_MODEL: ${VLLM_MODEL:-llama3.2}
       GUIDED_DECODING_BACKEND: ${GUIDED_DECODING_BACKEND:-outlines}
       TENANT_ID: voteralliance
       PORT: 8000
     depends_on:
-      - vllm
+      vllm:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
     ports:
       - "8103:8000"
 
 volumes:
-  hf_cache:
+  ollama_data:

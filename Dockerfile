@@ -23,7 +23,6 @@ COPY inference.py .
 
 # Pre-compile performance optimizations using specific pip flags
 RUN pip install --no-cache-dir -r requirements.txt
-RUN pip install --no-cache-dir flash-attn==2.7.2.post1 --no-build-isolation
 
 RUN chown -R ${APP_UID}:${APP_GID} /workspace
 

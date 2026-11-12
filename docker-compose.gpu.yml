@@ -3,7 +3,7 @@ services:
   gateway:
     image: nginx:alpine
     ports:
-      - "80:80"
+      - "8088:80"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
@@ -24,7 +24,8 @@ services:
       - CUDA_VISIBLE_DEVICES=0
       - MODEL_ID=distilgpt2
       - MODEL_PATH=${MODEL_PATH:-}
-      - HF_HOME=/workspace/.cache/huggingface
+      - HF_HOME=/tmp/huggingface
+      - TRANSFORMERS_CACHE=/tmp/huggingface
       - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
     expose:
       - "8000"
@@ -53,7 +54,8 @@ services:
       - CUDA_VISIBLE_DEVICES=1
       - MODEL_ID=distilgpt2
       - MODEL_PATH=${MODEL_PATH:-}
-      - HF_HOME=/workspace/.cache/huggingface
+      - HF_HOME=/tmp/huggingface
+      - TRANSFORMERS_CACHE=/tmp/huggingface
       - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
     expose:
       - "8000"
