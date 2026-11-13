@@ -151,6 +151,49 @@ CREATE TABLE "Users" (
     CONSTRAINT "PK_Users" PRIMARY KEY ("Id")
 );
 
+CREATE TABLE agency_extensions (
+    "Id" uuid PRIMARY KEY,
+    "Key" character varying(80) NOT NULL,
+    "DisplayName" character varying(120) NOT NULL,
+    "BaseUrl" character varying(2000),
+    "RouterPath" character varying(200) NOT NULL,
+    "SchemaPath" character varying(200) NOT NULL,
+    "MetadataJson" character varying(4000),
+    "IsEnabled" boolean NOT NULL,
+    "IsAgencyExtension" boolean NOT NULL,
+    "LastHealthyAt" timestamp with time zone,
+    "CreatedAt" timestamp with time zone NOT NULL,
+    "UpdatedAt" timestamp with time zone NOT NULL,
+    "IsDeleted" boolean NOT NULL,
+    "DeletedAt" timestamp with time zone
+);
+
+CREATE TABLE user_identity_profiles (
+    "Id" uuid PRIMARY KEY,
+    "UserId" uuid NOT NULL,
+    "PreferredName" character varying(120),
+    "LegalName" character varying(120),
+    "Alias" character varying(120),
+    "Notes" character varying(2000),
+    "UsePreferredName" boolean NOT NULL,
+    "CreatedAt" timestamp with time zone NOT NULL,
+    "UpdatedAt" timestamp with time zone NOT NULL,
+    "IsDeleted" boolean NOT NULL,
+    "DeletedAt" timestamp with time zone
+);
+
+CREATE TABLE system_identity_records (
+    "Id" uuid PRIMARY KEY,
+    "Key" character varying(120) NOT NULL,
+    "Value" character varying(2000) NOT NULL,
+    "Description" character varying(500),
+    "IsLocked" boolean NOT NULL,
+    "CreatedAt" timestamp with time zone NOT NULL,
+    "UpdatedAt" timestamp with time zone NOT NULL,
+    "IsDeleted" boolean NOT NULL,
+    "DeletedAt" timestamp with time zone
+);
+
 
 CREATE TABLE "CraftPrinciples" (
     "Id" uuid NOT NULL,
@@ -511,6 +554,14 @@ CREATE INDEX "IX_UserCraftSkillScore_UserCraftProfileId" ON "UserCraftSkillScore
 
 
 CREATE INDEX "IX_UserCraftSkillScore_UserId" ON "UserCraftSkillScore" ("UserId");
+
+CREATE UNIQUE INDEX "IX_agency_extensions_key" ON agency_extensions ("Key");
+
+
+CREATE UNIQUE INDEX "IX_user_identity_profiles_userid" ON user_identity_profiles ("UserId");
+
+
+CREATE UNIQUE INDEX "IX_system_identity_records_key" ON system_identity_records ("Key");
 
 
 

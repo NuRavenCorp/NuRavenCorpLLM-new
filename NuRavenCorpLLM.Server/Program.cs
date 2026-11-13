@@ -9,6 +9,7 @@ using NuRavenCorpLLM.Application.Services.Ai.Repositories;
 using NuRavenCorpLLM.Application.Services;
 using NuRavenCorpLLM.Application.Services.Assistant;
 using NuRavenCorpLLM.Core.Interfaces.Repositories.Assistant;
+using NuRavenCorpLLM.Entities;
 using NuRavenCorpLLM.Entities.Ai.DataSources;
 using NuRavenCorpLLM.Hubs;
 using NuRavenCorpLLM.Infrastructure.External;
@@ -457,4 +458,45 @@ CREATE UNIQUE INDEX IF NOT EXISTS "IX_system_identity_records_key" ON system_ide
 """;
 
     db.Database.ExecuteSqlRaw(sql);
+
+    if (!db.SystemIdentityRecords.Any(x => x.Key == "creator.primary_name"))
+    {
+        db.SystemIdentityRecords.Add(new SystemIdentityRecord
+        {
+            Key = "creator.primary_name",
+            Value = "Arnold Spence",
+            Description = "Primary creator identity used in highest-priority memory.",
+            IsLocked = true
+        });
+    }
+
+    if (!db.SystemIdentityRecords.Any(x => x.Key == "creator.role"))
+    {
+        db.SystemIdentityRecords.Add(new SystemIdentityRecord
+        {
+            Key = "creator.role",
+            Value = "Creator",
+            Description = "Role label for the creator identity.",
+            IsLocked = true
+        });
+    }
+
+    if (!db.AgencyExtensions.Any(x => x.Key == "wiseravenshare"))
+    {
+        db.AgencyExtensions.Add(new AgencyExtension
+        {
+            Key = "wiseravenshare",
+            DisplayName = "Wiseravenshare",
+            BaseUrl = "https://wiseravenshare.com",
+            RouterPath = "/agent/router/execute",
+            SchemaPath = "/agent/router/schemas",
+            IsEnabled = true,
+            IsAgencyExtension = true
+        });
+    }
+
+    if (db.ChangeTracker.HasChanges())
+    {
+        db.SaveChanges();
+    }
 }

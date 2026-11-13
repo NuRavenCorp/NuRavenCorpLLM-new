@@ -455,11 +455,60 @@ CREATE TABLE IF NOT EXISTS assistant_feedback (
 );
 
 -- ---------------------------------------------------------------------------
+-- Agency hub / identity memory tables
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS agency_extensions (
+    "Id"                uuid                     PRIMARY KEY DEFAULT uuid_generate_v4(),
+    "Key"               character varying(80)    NOT NULL,
+    "DisplayName"       character varying(120)   NOT NULL DEFAULT '',
+    "BaseUrl"           character varying(2000),
+    "RouterPath"        character varying(200)   NOT NULL DEFAULT '/agent/router/execute',
+    "SchemaPath"        character varying(200)   NOT NULL DEFAULT '/agent/router/schemas',
+    "MetadataJson"      character varying(4000),
+    "IsEnabled"         boolean                  NOT NULL DEFAULT true,
+    "IsAgencyExtension" boolean                  NOT NULL DEFAULT true,
+    "LastHealthyAt"     timestamp with time zone,
+    "CreatedAt"         timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"         timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"         boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"         timestamp with time zone
+);
+
+CREATE TABLE IF NOT EXISTS user_identity_profiles (
+    "Id"               uuid                     PRIMARY KEY DEFAULT uuid_generate_v4(),
+    "UserId"           uuid                     NOT NULL,
+    "PreferredName"    character varying(120),
+    "LegalName"        character varying(120),
+    "Alias"            character varying(120),
+    "Notes"            character varying(2000),
+    "UsePreferredName" boolean                  NOT NULL DEFAULT true,
+    "CreatedAt"        timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"        timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"        boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"        timestamp with time zone
+);
+
+CREATE TABLE IF NOT EXISTS system_identity_records (
+    "Id"          uuid                     PRIMARY KEY DEFAULT uuid_generate_v4(),
+    "Key"         character varying(120)   NOT NULL,
+    "Value"       character varying(2000)  NOT NULL DEFAULT '',
+    "Description" character varying(500),
+    "IsLocked"    boolean                  NOT NULL DEFAULT false,
+    "CreatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"   boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"   timestamp with time zone
+);
+
+-- ---------------------------------------------------------------------------
 -- Indexes
 -- ---------------------------------------------------------------------------
 CREATE INDEX IF NOT EXISTS "IX_AssistantConversations_UserId"      ON assistant_conversations ("UserId");
 CREATE INDEX IF NOT EXISTS "IX_AssistantMessages_ConversationId"   ON assistant_messages      ("ConversationId");
 CREATE INDEX IF NOT EXISTS "IX_AssistantFeedback_MessageId"        ON assistant_feedback      ("MessageId");
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_agency_extensions_key"       ON agency_extensions       ("Key");
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_user_identity_profiles_userid" ON user_identity_profiles ("UserId");
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_system_identity_records_key" ON system_identity_records ("Key");
 
 -- Vector similarity indexes (HNSW — fast approximate nearest-neighbour)
 CREATE INDEX IF NOT EXISTS "IX_assistant_knowledge_embedding"      ON assistant_knowledge      USING hnsw (embedding vector_cosine_ops);
@@ -483,3 +532,51 @@ CREATE INDEX IF NOT EXISTS "IX_UserCraftProfiles_UserId"               ON "UserC
 CREATE INDEX IF NOT EXISTS "IX_UserCraftSkillScore_SkillId"            ON "UserCraftSkillScore"    ("SkillId");
 CREATE INDEX IF NOT EXISTS "IX_UserCraftSkillScore_UserCraftProfileId" ON "UserCraftSkillScore"    ("UserCraftProfileId");
 CREATE INDEX IF NOT EXISTS "IX_UserCraftSkillScore_UserId"             ON "UserCraftSkillScore"    ("UserId");
+
+-- ---------------------------------------------------------------------------
+-- Agency defaults
+-- ---------------------------------------------------------------------------
+INSERT INTO system_identity_records
+    ("Key", "Value", "Description", "IsLocked", "CreatedAt", "UpdatedAt", "IsDeleted")
+SELECT
+    'creator.primary_name',
+    'Arnold Spence',
+    'Primary creator identity used in highest-priority memory.',
+    true,
+    NOW(),
+    NOW(),
+    false
+WHERE NOT EXISTS (
+    SELECT 1 FROM system_identity_records WHERE "Key" = 'creator.primary_name'
+);
+
+INSERT INTO system_identity_records
+    ("Key", "Value", "Description", "IsLocked", "CreatedAt", "UpdatedAt", "IsDeleted")
+SELECT
+    'creator.role',
+    'Creator',
+    'Role label for the creator identity.',
+    true,
+    NOW(),
+    NOW(),
+    false
+WHERE NOT EXISTS (
+    SELECT 1 FROM system_identity_records WHERE "Key" = 'creator.role'
+);
+
+INSERT INTO agency_extensions
+    ("Key", "DisplayName", "BaseUrl", "RouterPath", "SchemaPath", "IsEnabled", "IsAgencyExtension", "CreatedAt", "UpdatedAt", "IsDeleted")
+SELECT
+    'wiseravenshare',
+    'Wiseravenshare',
+    'https://wiseravenshare.com',
+    '/agent/router/execute',
+    '/agent/router/schemas',
+    true,
+    true,
+    NOW(),
+    NOW(),
+    false
+WHERE NOT EXISTS (
+    SELECT 1 FROM agency_extensions WHERE "Key" = 'wiseravenshare'
+);
