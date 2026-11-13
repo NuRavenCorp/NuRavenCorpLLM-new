@@ -46,7 +46,9 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             OnMessageReceived = context =>
             {
                 var path = context.HttpContext.Request.Path;
-                if (path.StartsWithSegments("/hubs/assistant") || path.StartsWithSegments("/hubs/ai-data"))
+                if (path.StartsWithSegments("/hubs/assistant")
+                    || path.StartsWithSegments("/hubs/ai-data")
+                    || path.StartsWithSegments("/hubs/agency"))
                 {
                     var accessToken = context.Request.Query["access_token"];
                     if (!string.IsNullOrWhiteSpace(accessToken))
@@ -273,6 +275,7 @@ app.UseAuthorization();
 app.MapControllers();
 app.MapHub<AssistantHub>("/hubs/assistant");
 app.MapHub<AiDataHub>("/hubs/ai-data");
+app.MapHub<AgencyHub>("/hubs/agency");
 
 app.MapFallbackToFile("/index.html");
 
@@ -402,6 +405,55 @@ CREATE TABLE IF NOT EXISTS assistant_feedback (
 );
 
 ALTER TABLE assistant_feedback ADD COLUMN IF NOT EXISTS "IsUsedInTraining" boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS agency_extensions (
+    "Id" uuid PRIMARY KEY,
+    "Key" character varying(80) NOT NULL,
+    "DisplayName" character varying(120) NOT NULL DEFAULT '',
+    "BaseUrl" character varying(2000) NULL,
+    "RouterPath" character varying(200) NOT NULL DEFAULT '/agent/router/execute',
+    "SchemaPath" character varying(200) NOT NULL DEFAULT '/agent/router/schemas',
+    "MetadataJson" character varying(4000) NULL,
+    "IsEnabled" boolean NOT NULL DEFAULT true,
+    "IsAgencyExtension" boolean NOT NULL DEFAULT true,
+    "LastHealthyAt" timestamp with time zone NULL,
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted" boolean NOT NULL DEFAULT false,
+    "DeletedAt" timestamp with time zone NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_agency_extensions_key" ON agency_extensions ("Key");
+
+CREATE TABLE IF NOT EXISTS user_identity_profiles (
+    "Id" uuid PRIMARY KEY,
+    "UserId" uuid NOT NULL,
+    "PreferredName" character varying(120) NULL,
+    "LegalName" character varying(120) NULL,
+    "Alias" character varying(120) NULL,
+    "Notes" character varying(2000) NULL,
+    "UsePreferredName" boolean NOT NULL DEFAULT true,
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted" boolean NOT NULL DEFAULT false,
+    "DeletedAt" timestamp with time zone NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_user_identity_profiles_userid" ON user_identity_profiles ("UserId");
+
+CREATE TABLE IF NOT EXISTS system_identity_records (
+    "Id" uuid PRIMARY KEY,
+    "Key" character varying(120) NOT NULL,
+    "Value" character varying(2000) NOT NULL DEFAULT '',
+    "Description" character varying(500) NULL,
+    "IsLocked" boolean NOT NULL DEFAULT false,
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted" boolean NOT NULL DEFAULT false,
+    "DeletedAt" timestamp with time zone NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_system_identity_records_key" ON system_identity_records ("Key");
 """;
 
     db.Database.ExecuteSqlRaw(sql);

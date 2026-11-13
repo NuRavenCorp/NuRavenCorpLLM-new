@@ -12,6 +12,9 @@ public class ApplicationDbContext : DbContext
     }
 
     public DbSet<User> Users => Set<User>();
+    public DbSet<AgencyExtension> AgencyExtensions => Set<AgencyExtension>();
+    public DbSet<UserIdentityProfile> UserIdentityProfiles => Set<UserIdentityProfile>();
+    public DbSet<SystemIdentityRecord> SystemIdentityRecords => Set<SystemIdentityRecord>();
     public DbSet<AssistantConversation> AssistantConversations => Set<AssistantConversation>();
     public DbSet<AssistantMessage> AssistantMessages => Set<AssistantMessage>();
     public DbSet<AssistantFeedback> AssistantFeedback => Set<AssistantFeedback>();
@@ -53,5 +56,8 @@ public class ApplicationDbContext : DbContext
             entity.ToTable("assistant_feedback");
             entity.Property(x => x.IsProcessed).HasColumnName("IsUsedInTraining");
         });
+        modelBuilder.Entity<AgencyExtension>().ToTable("agency_extensions");
+        modelBuilder.Entity<UserIdentityProfile>().ToTable("user_identity_profiles");
+        modelBuilder.Entity<SystemIdentityRecord>().ToTable("system_identity_records");
     }
 }
