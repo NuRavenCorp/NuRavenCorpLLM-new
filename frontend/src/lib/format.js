@@ -1,7 +1,20 @@
 import { formatDistanceToNow, format } from 'date-fns';
 
-export const relativeTime = (date) => formatDistanceToNow(new Date(date), { addSuffix: true });
-export const absoluteTime = (date) => format(new Date(date), 'MMM d, yyyy HH:mm');
+const toValidDate = (value) => {
+  if (value == null || value === '') return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+
+export const relativeTime = (date, fallback = '—') => {
+  const parsed = toValidDate(date);
+  return parsed ? formatDistanceToNow(parsed, { addSuffix: true }) : fallback;
+};
+
+export const absoluteTime = (date, fallback = '—') => {
+  const parsed = toValidDate(date);
+  return parsed ? format(parsed, 'MMM d, yyyy HH:mm') : fallback;
+};
 
 export const formatNumber = (n) => {
   if (n == null) return '—';
