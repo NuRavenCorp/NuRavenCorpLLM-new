@@ -80,6 +80,11 @@ public class AssistantController : ControllerBase
     [HttpPost("conversations/{id:guid}/messages")]
     public async Task<IActionResult> Send(Guid id, [FromBody] SendMessageDto dto)
     {
+        if (dto is null || string.IsNullOrWhiteSpace(dto.Text))
+        {
+            return BadRequest(new { message = "Message text is required." });
+        }
+
         var userId = User.GetUserId();
         try
         {
@@ -111,6 +116,14 @@ public class AssistantController : ControllerBase
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new
             {
                 message = "Assistant storage schema is updating. Please retry shortly."
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Unhandled assistant send failure for conversation {ConversationId}", id);
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+            {
+                message = "Assistant temporarily unavailable. Please retry shortly."
             });
         }
     }
