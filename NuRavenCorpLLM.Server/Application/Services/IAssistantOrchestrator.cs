@@ -377,23 +377,36 @@ public class AssistantOrchestrator : IAssistantOrchestrator
 
     private async Task<string> BuildIdentityProtocolPromptAsync(Guid userId, bool useNameThisReply, CancellationToken ct)
     {
-        var creatorName = await _db.SystemIdentityRecords
-            .AsNoTracking()
-            .Where(x => !x.IsDeleted && x.Key == "creator.primary_name")
-            .Select(x => x.Value)
-            .FirstOrDefaultAsync(ct) ?? "Arnold Spence";
-
-        var profile = userId == Guid.Empty
-            ? null
-            : await _db.UserIdentityProfiles
+        string creatorName;
+        UserIdentityProfile? profile;
+        User? user;
+        try
+        {
+            creatorName = await _db.SystemIdentityRecords
                 .AsNoTracking()
-                .FirstOrDefaultAsync(x => !x.IsDeleted && x.UserId == userId, ct);
+                .Where(x => !x.IsDeleted && x.Key == "creator.primary_name")
+                .Select(x => x.Value)
+                .FirstOrDefaultAsync(ct) ?? "Arnold Spence";
 
-        var user = userId == Guid.Empty
-            ? null
-            : await _db.Users
-                .AsNoTracking()
-                .FirstOrDefaultAsync(x => !x.IsDeleted && x.Id == userId, ct);
+            profile = userId == Guid.Empty
+                ? null
+                : await _db.UserIdentityProfiles
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => !x.IsDeleted && x.UserId == userId, ct);
+
+            user = userId == Guid.Empty
+                ? null
+                : await _db.Users
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => !x.IsDeleted && x.Id == userId, ct);
+        }
+        catch (Exception ex) when (IsIdentitySchemaUnavailable(ex))
+        {
+            _logger.LogWarning(ex, "Identity schema unavailable; using fallback identity protocol.");
+            creatorName = "Arnold Spence";
+            profile = null;
+            user = null;
+        }
 
         var preferredName = profile is { UsePreferredName: true } && !string.IsNullOrWhiteSpace(profile.PreferredName)
             ? profile.PreferredName.Trim()
@@ -457,24 +470,40 @@ public class AssistantOrchestrator : IAssistantOrchestrator
             return;
         }
 
-        var profile = await _db.UserIdentityProfiles.FirstOrDefaultAsync(x => !x.IsDeleted && x.UserId == userId, ct);
-        if (profile is null)
+        try
         {
-            profile = new UserIdentityProfile
+            var profile = await _db.UserIdentityProfiles.FirstOrDefaultAsync(x => !x.IsDeleted && x.UserId == userId, ct);
+            if (profile is null)
             {
-                UserId = userId,
-                PreferredName = candidate,
-                UsePreferredName = true
-            };
-            _db.UserIdentityProfiles.Add(profile);
-        }
-        else
-        {
-            profile.PreferredName = candidate;
-            profile.UsePreferredName = true;
-            profile.UpdatedAt = DateTime.UtcNow;
-        }
+                profile = new UserIdentityProfile
+                {
+                    UserId = userId,
+                    PreferredName = candidate,
+                    UsePreferredName = true
+                };
+                _db.UserIdentityProfiles.Add(profile);
+            }
+            else
+            {
+                profile.PreferredName = candidate;
+                profile.UsePreferredName = true;
+                profile.UpdatedAt = DateTime.UtcNow;
+            }
 
-        await _db.SaveChangesAsync(ct);
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex) when (IsIdentitySchemaUnavailable(ex))
+        {
+            _logger.LogWarning(ex, "Skipping preferred-name capture because identity schema is unavailable.");
+        }
+    }
+
+    private static bool IsIdentitySchemaUnavailable(Exception ex)
+    {
+        var text = ex.ToString();
+        return text.Contains("does not exist", StringComparison.OrdinalIgnoreCase)
+               && (text.Contains("user_identity_profiles", StringComparison.OrdinalIgnoreCase)
+                   || text.Contains("system_identity_records", StringComparison.OrdinalIgnoreCase)
+                   || text.Contains("agency_extensions", StringComparison.OrdinalIgnoreCase));
     }
 }

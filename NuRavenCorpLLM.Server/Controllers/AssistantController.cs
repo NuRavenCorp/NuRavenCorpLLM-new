@@ -6,6 +6,7 @@ using NuRavenCorpLLM.Core.Interfaces.Repositories.Assistant;
 using NuRavenCorpLLM.Entities;
 using NuRavenCorpLLM.Infrastructure.Security;
 using NuRavenCorpLLM.Services;
+using OpenQA.Selenium;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -24,6 +25,7 @@ public class AssistantController : ControllerBase
     private readonly ITrainingCorpusMirrorService _trainingCorpusMirror;
     private readonly Core.Interfaces.Repositories.Assistant.IAssistantConversationRepository _convRepo;
     private readonly Core.Interfaces.Repositories.Assistant.IAssistantMessageRepository _msgRepo;
+    private readonly ILogger<AssistantController> _logger;
 
     public AssistantController(
         NuRavenCorpLLM.Application.Services.IAssistantOrchestrator orchestrator,
@@ -32,7 +34,8 @@ public class AssistantController : ControllerBase
         IEmbeddingService embedding,
         ITrainingCorpusMirrorService trainingCorpusMirror,
         Core.Interfaces.Repositories.Assistant.IAssistantConversationRepository convRepo,
-        Core.Interfaces.Repositories.Assistant.IAssistantMessageRepository msgRepo)
+        Core.Interfaces.Repositories.Assistant.IAssistantMessageRepository msgRepo,
+        ILogger<AssistantController> logger)
     {
         _orchestrator = orchestrator;
         _stt = stt;
@@ -41,6 +44,7 @@ public class AssistantController : ControllerBase
         _trainingCorpusMirror = trainingCorpusMirror;
         _convRepo = convRepo;
         _msgRepo = msgRepo;
+        _logger = logger;
     }
 
     [HttpPost("conversations")]
@@ -77,8 +81,38 @@ public class AssistantController : ControllerBase
     public async Task<IActionResult> Send(Guid id, [FromBody] SendMessageDto dto)
     {
         var userId = User.GetUserId();
-        var msg = await _orchestrator.SendAsync(id, userId, dto.Text, dto.IsVoice);
-        return Ok(ToMessageDto(msg));
+        try
+        {
+            var msg = await _orchestrator.SendAsync(id, userId, dto.Text, dto.IsVoice);
+            return Ok(ToMessageDto(msg));
+        }
+        catch (NotFoundException)
+        {
+            return NotFound(new { message = "Conversation not found." });
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new
+            {
+                message = "Assistant model quota/rate limit reached. Please retry shortly."
+            });
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogError(ex, "Assistant upstream request failed for conversation {ConversationId}", id);
+            return StatusCode(StatusCodes.Status502BadGateway, new
+            {
+                message = "Assistant model service is unavailable. Please retry in a moment."
+            });
+        }
+        catch (Microsoft.EntityFrameworkCore.DbUpdateException ex) when (IsSchemaMismatch(ex))
+        {
+            _logger.LogError(ex, "Assistant schema mismatch while sending message for conversation {ConversationId}", id);
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+            {
+                message = "Assistant storage schema is updating. Please retry shortly."
+            });
+        }
     }
 
     [HttpPost("audio/transcribe")]
@@ -267,6 +301,15 @@ public class AssistantController : ControllerBase
     {
         using var sha = System.Security.Cryptography.SHA256.Create();
         return Convert.ToHexString(sha.ComputeHash(Encoding.UTF8.GetBytes(value)));
+    }
+
+    private static bool IsSchemaMismatch(Exception ex)
+    {
+        var text = ex.ToString();
+        return text.Contains("does not exist", StringComparison.OrdinalIgnoreCase)
+               && (text.Contains("user_identity_profiles", StringComparison.OrdinalIgnoreCase)
+                   || text.Contains("system_identity_records", StringComparison.OrdinalIgnoreCase)
+                   || text.Contains("agency_extensions", StringComparison.OrdinalIgnoreCase));
     }
 
     private static ConversationDto ToConversationDto(AssistantConversation conversation)

@@ -76,8 +76,8 @@ export default function ConversationsPage() {
     try {
       await send(text);
       setRefreshListKey((k) => k + 1);
-    } catch {
-      toast.error('Message send failed');
+    } catch (err) {
+      toast.error(err?.message || 'Message send failed');
     }
   };
 
