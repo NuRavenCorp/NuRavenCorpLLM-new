@@ -49,7 +49,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                 var path = context.HttpContext.Request.Path;
                 if (path.StartsWithSegments("/hubs/assistant")
                     || path.StartsWithSegments("/hubs/ai-data")
-                    || path.StartsWithSegments("/hubs/agency"))
+                    || path.StartsWithSegments("/hubs/agency")
+                    || path.StartsWithSegments("/hubs/media-agent"))
                 {
                     var accessToken = context.Request.Query["access_token"];
                     if (!string.IsNullOrWhiteSpace(accessToken))
@@ -184,6 +185,14 @@ builder.Services.AddScoped<IDataSourceAdapter, UsersDataSource>();
 builder.Services.AddScoped<IChatterLearningService, ChatterLearningService>();
 builder.Services.AddScoped<IFeedbackLearningService, FeedbackLearningService>();
 
+// Media agent services
+builder.Services.AddSingleton<NuRavenCorpLLM.Application.Services.MediaAgent.IAgentToolRegistry,
+    NuRavenCorpLLM.Application.Services.MediaAgent.AgentToolRegistry>();
+builder.Services.AddSingleton<NuRavenCorpLLM.Application.Services.MediaAgent.IMediaAgentService,
+    NuRavenCorpLLM.Application.Services.MediaAgent.MediaAgentService>();
+builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.MediaAgent.IAgentToolExecutor,
+    NuRavenCorpLLM.Application.Services.MediaAgent.AgentToolExecutor>();
+
 builder.Services.AddHostedService<AiDataSeedService>();
 builder.Services.AddHostedService<FolderKnowledgeIngestionService>();
 builder.Services.AddHostedService<ChatterLearningBackgroundService>();
@@ -277,6 +286,7 @@ app.MapControllers();
 app.MapHub<AssistantHub>("/hubs/assistant");
 app.MapHub<AiDataHub>("/hubs/ai-data");
 app.MapHub<AgencyHub>("/hubs/agency");
+app.MapHub<NuRavenCorpLLM.Hubs.MediaAgentHub>("/hubs/media-agent");
 
 app.MapFallbackToFile("/index.html");
 
