@@ -196,30 +196,59 @@ public class AssistantOrchestrator : IAssistantOrchestrator
 
         // 5. Call LLM
         var sw = Stopwatch.StartNew();
-        var response = await _llm.CompleteAsync(request, ct);
-        sw.Stop();
-
-        var assistantMsg = new AssistantMessage
+        AssistantMessage assistantMsg;
+        int promptTokens = 0;
+        int completionTokens = 0;
+        try
         {
-            ConversationId = conversationId,
-            Role = AssistantRole.Assistant,
-            Content = response.Content,
-            LatencyMs = (int)sw.ElapsedMilliseconds,
-            PromptTokens = response.PromptTokens,
-            CompletionTokens = response.CompletionTokens,
-            Citations = JsonSerializer.SerializeToDocument(new
+            var response = await _llm.CompleteAsync(request, ct);
+            promptTokens = response.PromptTokens;
+            completionTokens = response.CompletionTokens;
+            assistantMsg = new AssistantMessage
             {
-                rag = ragHits.Select(h => new { h.Id, h.Title, h.Source, h.SourceUrl, h.Score }),
-                web = webSnippets.Select(s => new { s.Title, s.Url, s.Snippet })
-            }),
-            Status = AssistantMessageStatus.Complete
-        };
+                ConversationId = conversationId,
+                Role = AssistantRole.Assistant,
+                Content = response.Content,
+                LatencyMs = (int)sw.ElapsedMilliseconds,
+                PromptTokens = response.PromptTokens,
+                CompletionTokens = response.CompletionTokens,
+                Citations = JsonSerializer.SerializeToDocument(new
+                {
+                    rag = ragHits.Select(h => new { h.Id, h.Title, h.Source, h.SourceUrl, h.Score }),
+                    web = webSnippets.Select(s => new { s.Title, s.Url, s.Snippet })
+                }),
+                Status = AssistantMessageStatus.Complete
+            };
+        }
+        catch (Exception ex) when (IsUpstreamServiceFailure(ex))
+        {
+            _logger.LogError(ex, "LLM upstream failure in SendAsync for conversation {ConversationId}", conversationId);
+            assistantMsg = new AssistantMessage
+            {
+                ConversationId = conversationId,
+                Role = AssistantRole.Assistant,
+                Content = BuildUpstreamUnavailableReply(),
+                LatencyMs = (int)sw.ElapsedMilliseconds,
+                PromptTokens = 0,
+                CompletionTokens = 0,
+                Citations = JsonSerializer.SerializeToDocument(new
+                {
+                    rag = ragHits.Select(h => new { h.Id, h.Title, h.Source, h.SourceUrl, h.Score }),
+                    web = webSnippets.Select(s => new { s.Title, s.Url, s.Snippet })
+                }),
+                Status = AssistantMessageStatus.Failed
+            };
+        }
+        finally
+        {
+            sw.Stop();
+        }
         await _msgRepo.AddAsync(assistantMsg);
 
         // 6. Update conversation counters
         conv.MessageCount += 2;
         conv.LastMessageAt = DateTime.UtcNow;
-        conv.TokenUsage += response.PromptTokens + response.CompletionTokens;
+        conv.TokenUsage += promptTokens + completionTokens;
         await _convRepo.UpdateAsync(conv);
 
         // 7. Learning sample (fire and forget)
@@ -446,6 +475,12 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         var bucket = Math.Abs(raw % 100);
         return bucket < 23;
     }
+
+    private static string BuildUpstreamUnavailableReply()
+        => "I can’t reach the model service right now. I saved your message—please retry in a moment.";
+
+    private static bool IsUpstreamServiceFailure(Exception ex)
+        => ex is HttpRequestException or TaskCanceledException or TimeoutException;
 
     private async Task TryCapturePreferredNameAsync(Guid userId, string userText, CancellationToken ct)
     {

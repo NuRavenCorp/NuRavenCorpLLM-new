@@ -1,6 +1,7 @@
 ﻿// src/hooks/useAssistant.js
 import { useEffect, useRef, useState, useCallback } from 'react';
 import * as signalR from '@microsoft/signalr';
+import { assistantService } from '../services/assistantservice';
 
 export function useAssistant(conversationId) {
     const [messages, setMessages] = useState([]);
@@ -42,7 +43,30 @@ export function useAssistant(conversationId) {
         if (!text.trim()) return;
         setIsThinking(true);
         setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'User', content: text }]);
-        await connRef.current?.invoke('SendText', conversationId, text, voiceReply);
+        try {
+            if (!connRef.current) {
+                throw new Error('signalr-disconnected');
+            }
+            await connRef.current.invoke('SendText', conversationId, text, voiceReply);
+        } catch (err) {
+            try {
+                const message = await assistantService.sendMessage(conversationId, text, false);
+                setMessages(prev => [...prev, message]);
+            } catch (fallbackErr) {
+                const fallbackText =
+                    fallbackErr?.message ||
+                    'Message send failed. The assistant service is temporarily unavailable.';
+                setMessages(prev => [...prev, {
+                    id: crypto.randomUUID(),
+                    role: 'Assistant',
+                    content: fallbackText,
+                    status: 'Failed'
+                }]);
+            } finally {
+                setStreamingText('');
+                setIsThinking(false);
+            }
+        }
     }, [conversationId]);
 
     const sendAudio = useCallback(async (blob) => {
