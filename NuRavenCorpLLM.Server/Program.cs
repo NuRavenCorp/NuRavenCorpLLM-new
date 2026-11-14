@@ -390,6 +390,25 @@ CREATE TABLE IF NOT EXISTS assistant_learning_samples (
     "DeletedAt" timestamp with time zone NULL
 );
 
+CREATE TABLE IF NOT EXISTS assistant_preference_samples (
+    "Id" uuid PRIMARY KEY,
+    "UserId" uuid NULL,
+    "ConversationId" uuid NULL,
+    "MessageId" uuid NULL,
+    "Prompt" text NOT NULL DEFAULT '',
+    "ChosenResponse" text NOT NULL DEFAULT '',
+    "RejectedResponse" text NOT NULL DEFAULT '',
+    "Source" character varying(80) NOT NULL DEFAULT 'feedback',
+    "PreferenceStrength" real NULL,
+    "IsUsedInTraining" boolean NOT NULL DEFAULT false,
+    "UsedInTrainingAt" timestamp with time zone NULL,
+    "TrainingBatchId" text NULL,
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted" boolean NOT NULL DEFAULT false,
+    "DeletedAt" timestamp with time zone NULL
+);
+
 CREATE TABLE IF NOT EXISTS assistant_feedback (
     "Id" uuid PRIMARY KEY,
     "MessageId" uuid NOT NULL,
@@ -425,6 +444,7 @@ CREATE TABLE IF NOT EXISTS agency_extensions (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS "IX_agency_extensions_key" ON agency_extensions ("Key");
+CREATE INDEX IF NOT EXISTS "IX_agency_extensions_enabled_key" ON agency_extensions ("IsEnabled", "Key");
 
 CREATE TABLE IF NOT EXISTS user_identity_profiles (
     "Id" uuid PRIMARY KEY,
@@ -455,6 +475,24 @@ CREATE TABLE IF NOT EXISTS system_identity_records (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS "IX_system_identity_records_key" ON system_identity_records ("Key");
+CREATE INDEX IF NOT EXISTS "IX_assistant_conversations_user_deleted_lastmessage"
+    ON assistant_conversations ("UserId", "IsDeleted", "LastMessageAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_assistant_messages_conversation_deleted_created"
+    ON assistant_messages ("ConversationId", "IsDeleted", "CreatedAt");
+CREATE INDEX IF NOT EXISTS "IX_assistant_messages_conversation_role_deleted_created"
+    ON assistant_messages ("ConversationId", "Role", "IsDeleted", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_assistant_feedback_training_queue"
+    ON assistant_feedback ("IsUsedInTraining", "IsDeleted", "CreatedAt");
+CREATE INDEX IF NOT EXISTS "IX_assistant_learning_samples_status_deleted_created"
+    ON assistant_learning_samples ("Status", "IsDeleted", "CreatedAt");
+CREATE INDEX IF NOT EXISTS "IX_assistant_learning_samples_message_deleted_created"
+    ON assistant_learning_samples ("MessageId", "IsDeleted", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_assistant_preference_samples_training_queue"
+    ON assistant_preference_samples ("IsUsedInTraining", "IsDeleted", "CreatedAt");
+CREATE INDEX IF NOT EXISTS "IX_assistant_preference_samples_conversation_deleted_created"
+    ON assistant_preference_samples ("ConversationId", "IsDeleted", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_assistant_preference_samples_user_deleted_created"
+    ON assistant_preference_samples ("UserId", "IsDeleted", "CreatedAt" DESC);
 """;
 
     db.Database.ExecuteSqlRaw(sql);

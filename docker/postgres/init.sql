@@ -436,6 +436,25 @@ CREATE TABLE IF NOT EXISTS assistant_learning_samples (
     "DeletedAt"          timestamp with time zone
 );
 
+CREATE TABLE IF NOT EXISTS assistant_preference_samples (
+    "Id"                 uuid                     PRIMARY KEY DEFAULT uuid_generate_v4(),
+    "UserId"             uuid,
+    "ConversationId"     uuid,
+    "MessageId"          uuid,
+    "Prompt"             text                     NOT NULL DEFAULT '',
+    "ChosenResponse"     text                     NOT NULL DEFAULT '',
+    "RejectedResponse"   text                     NOT NULL DEFAULT '',
+    "Source"             character varying(80)    NOT NULL DEFAULT 'feedback',
+    "PreferenceStrength" real,
+    "IsUsedInTraining"   boolean                  NOT NULL DEFAULT false,
+    "UsedInTrainingAt"   timestamp with time zone,
+    "TrainingBatchId"    text,
+    "CreatedAt"          timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"          timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"          boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"          timestamp with time zone
+);
+
 CREATE TABLE IF NOT EXISTS assistant_feedback (
     "Id"                uuid                     PRIMARY KEY DEFAULT uuid_generate_v4(),
     "MessageId"         uuid                     NOT NULL,
@@ -507,8 +526,27 @@ CREATE INDEX IF NOT EXISTS "IX_AssistantConversations_UserId"      ON assistant_
 CREATE INDEX IF NOT EXISTS "IX_AssistantMessages_ConversationId"   ON assistant_messages      ("ConversationId");
 CREATE INDEX IF NOT EXISTS "IX_AssistantFeedback_MessageId"        ON assistant_feedback      ("MessageId");
 CREATE UNIQUE INDEX IF NOT EXISTS "IX_agency_extensions_key"       ON agency_extensions       ("Key");
+CREATE INDEX IF NOT EXISTS "IX_agency_extensions_enabled_key"      ON agency_extensions       ("IsEnabled", "Key");
 CREATE UNIQUE INDEX IF NOT EXISTS "IX_user_identity_profiles_userid" ON user_identity_profiles ("UserId");
 CREATE UNIQUE INDEX IF NOT EXISTS "IX_system_identity_records_key" ON system_identity_records ("Key");
+CREATE INDEX IF NOT EXISTS "IX_assistant_conversations_user_deleted_lastmessage"
+    ON assistant_conversations ("UserId", "IsDeleted", "LastMessageAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_assistant_messages_conversation_deleted_created"
+    ON assistant_messages ("ConversationId", "IsDeleted", "CreatedAt");
+CREATE INDEX IF NOT EXISTS "IX_assistant_messages_conversation_role_deleted_created"
+    ON assistant_messages ("ConversationId", "Role", "IsDeleted", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_assistant_feedback_training_queue"
+    ON assistant_feedback ("IsUsedInTraining", "IsDeleted", "CreatedAt");
+CREATE INDEX IF NOT EXISTS "IX_assistant_learning_samples_status_deleted_created"
+    ON assistant_learning_samples ("Status", "IsDeleted", "CreatedAt");
+CREATE INDEX IF NOT EXISTS "IX_assistant_learning_samples_message_deleted_created"
+    ON assistant_learning_samples ("MessageId", "IsDeleted", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_assistant_preference_samples_training_queue"
+    ON assistant_preference_samples ("IsUsedInTraining", "IsDeleted", "CreatedAt");
+CREATE INDEX IF NOT EXISTS "IX_assistant_preference_samples_conversation_deleted_created"
+    ON assistant_preference_samples ("ConversationId", "IsDeleted", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_assistant_preference_samples_user_deleted_created"
+    ON assistant_preference_samples ("UserId", "IsDeleted", "CreatedAt" DESC);
 
 -- Vector similarity indexes (HNSW — fast approximate nearest-neighbour)
 CREATE INDEX IF NOT EXISTS "IX_assistant_knowledge_embedding"      ON assistant_knowledge      USING hnsw (embedding vector_cosine_ops);

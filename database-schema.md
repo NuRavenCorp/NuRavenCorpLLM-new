@@ -48,6 +48,25 @@ CREATE TABLE "AssistantLearningSamples" (
     CONSTRAINT "PK_AssistantLearningSamples" PRIMARY KEY ("Id")
 );
 
+CREATE TABLE assistant_preference_samples (
+    "Id" uuid PRIMARY KEY,
+    "UserId" uuid,
+    "ConversationId" uuid,
+    "MessageId" uuid,
+    "Prompt" text NOT NULL,
+    "ChosenResponse" text NOT NULL,
+    "RejectedResponse" text NOT NULL,
+    "Source" character varying(80) NOT NULL,
+    "PreferenceStrength" real,
+    "IsUsedInTraining" boolean NOT NULL,
+    "UsedInTrainingAt" timestamp with time zone,
+    "TrainingBatchId" text,
+    "CreatedAt" timestamp with time zone NOT NULL,
+    "UpdatedAt" timestamp with time zone NOT NULL,
+    "IsDeleted" boolean NOT NULL,
+    "DeletedAt" timestamp with time zone
+);
+
 
 CREATE TABLE "CraftDomains" (
     "Id" uuid NOT NULL,
@@ -562,6 +581,36 @@ CREATE UNIQUE INDEX "IX_user_identity_profiles_userid" ON user_identity_profiles
 
 
 CREATE UNIQUE INDEX "IX_system_identity_records_key" ON system_identity_records ("Key");
+
+
+CREATE INDEX "IX_agency_extensions_enabled_key" ON agency_extensions ("IsEnabled", "Key");
+
+
+CREATE INDEX "IX_assistant_conversations_user_deleted_lastmessage" ON assistant_conversations ("UserId", "IsDeleted", "LastMessageAt" DESC);
+
+
+CREATE INDEX "IX_assistant_messages_conversation_deleted_created" ON assistant_messages ("ConversationId", "IsDeleted", "CreatedAt");
+
+
+CREATE INDEX "IX_assistant_messages_conversation_role_deleted_created" ON assistant_messages ("ConversationId", "Role", "IsDeleted", "CreatedAt" DESC);
+
+
+CREATE INDEX "IX_assistant_feedback_training_queue" ON assistant_feedback ("IsUsedInTraining", "IsDeleted", "CreatedAt");
+
+
+CREATE INDEX "IX_assistant_learning_samples_status_deleted_created" ON assistant_learning_samples ("Status", "IsDeleted", "CreatedAt");
+
+
+CREATE INDEX "IX_assistant_learning_samples_message_deleted_created" ON assistant_learning_samples ("MessageId", "IsDeleted", "CreatedAt" DESC);
+
+
+CREATE INDEX "IX_assistant_preference_samples_training_queue" ON assistant_preference_samples ("IsUsedInTraining", "IsDeleted", "CreatedAt");
+
+
+CREATE INDEX "IX_assistant_preference_samples_conversation_deleted_created" ON assistant_preference_samples ("ConversationId", "IsDeleted", "CreatedAt" DESC);
+
+
+CREATE INDEX "IX_assistant_preference_samples_user_deleted_created" ON assistant_preference_samples ("UserId", "IsDeleted", "CreatedAt" DESC);
 
 
 

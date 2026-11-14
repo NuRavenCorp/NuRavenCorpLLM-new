@@ -76,8 +76,8 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="QLoRA fine-tune Qwen2.5-Coder-7B-Instruct.")
     p.add_argument("--model-id",    default="Qwen/Qwen2.5-Coder-7B-Instruct")
     p.add_argument("--dataset-id",  default="iamtarun/python_code_instructions_18k_alpaca",
-                   help="HuggingFace dataset ID OR path to a local .jsonl file "
-                        "(e.g. ./data/finetune/combined_train.jsonl).")
+                   help="HuggingFace dataset ID OR local path to .json/.jsonl/.parquet file "
+                        "or a directory containing those files.")
     p.add_argument("--output-dir",  default="./qwen-coder-rtx4000")
     p.add_argument("--max-steps",   type=int, default=None,
                    help="Override step count. Defaults to 5 on CPU, 500 on GPU.")
@@ -188,14 +188,46 @@ def _format_example(example: dict, tokenizer: AutoTokenizer) -> dict:
     return {"text": text}
 
 
+def _load_local_directory_dataset(local_dir: Path):
+    """Load and merge local datasets from a directory tree."""
+    json_files = sorted(str(p) for p in local_dir.rglob("*.json"))
+    jsonl_files = sorted(str(p) for p in local_dir.rglob("*.jsonl"))
+    parquet_files = sorted(str(p) for p in local_dir.rglob("*.parquet"))
+
+    datasets_to_merge = []
+    if json_files or jsonl_files:
+        data_files = [*json_files, *jsonl_files]
+        print(f"Loading local JSON/JSONL datasets ({len(data_files)} files) from: {local_dir}", flush=True)
+        datasets_to_merge.append(load_dataset("json", data_files=data_files, split="train"))
+
+    if parquet_files:
+        print(f"Loading local Parquet datasets ({len(parquet_files)} files) from: {local_dir}", flush=True)
+        datasets_to_merge.append(load_dataset("parquet", data_files=parquet_files, split="train"))
+
+    if not datasets_to_merge:
+        raise FileNotFoundError(
+            f"No .json/.jsonl/.parquet files found in dataset directory: {local_dir}"
+        )
+
+    if len(datasets_to_merge) == 1:
+        return datasets_to_merge[0]
+    return concatenate_datasets(datasets_to_merge)
+
+
 def _load_raw_dataset(dataset_id: str):
-    """Load from a HuggingFace ID or a local JSON/JSONL file."""
+    """Load from a HuggingFace ID, local file, or local directory."""
     from pathlib import Path
 
     local_path = Path(dataset_id)
-    if local_path.suffix in {".jsonl", ".json"} and local_path.exists():
-        print(f"Loading local dataset: {local_path}", flush=True)
-        return load_dataset("json", data_files=str(local_path), split="train")
+    if local_path.exists():
+        if local_path.is_dir():
+            return _load_local_directory_dataset(local_path)
+        if local_path.suffix in {".jsonl", ".json"}:
+            print(f"Loading local dataset: {local_path}", flush=True)
+            return load_dataset("json", data_files=str(local_path), split="train")
+        if local_path.suffix == ".parquet":
+            print(f"Loading local dataset: {local_path}", flush=True)
+            return load_dataset("parquet", data_files=str(local_path), split="train")
 
     print(f"Loading dataset: {dataset_id}", flush=True)
     return load_dataset(dataset_id, split="train")

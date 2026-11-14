@@ -20,6 +20,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<AssistantFeedback> AssistantFeedback => Set<AssistantFeedback>();
     public DbSet<AssistantKnowledge> AssistantKnowledge => Set<AssistantKnowledge>();
     public DbSet<AssistantLearningSample> AssistantLearningSamples => Set<AssistantLearningSample>();
+    public DbSet<AssistantPreferenceSample> AssistantPreferenceSamples => Set<AssistantPreferenceSample>();
 
     public DbSet<DataQuery> DataQueries => Set<DataQuery>();
     public DbSet<DataQueryTemplate> DataQueryTemplates => Set<DataQueryTemplate>();
@@ -51,6 +52,7 @@ public class ApplicationDbContext : DbContext
             entity.Property(x => x.Embedding).HasColumnName("embedding");
         });
         modelBuilder.Entity<AssistantLearningSample>().ToTable("assistant_learning_samples");
+        modelBuilder.Entity<AssistantPreferenceSample>().ToTable("assistant_preference_samples");
         modelBuilder.Entity<AssistantFeedback>(entity =>
         {
             entity.ToTable("assistant_feedback");

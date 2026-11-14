@@ -1,3 +1,7 @@
+param(
+    [string]$DatasetIdOrPath = ""
+)
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
@@ -16,7 +20,23 @@ New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 
 Push-Location $repoRoot
 try {
-    & $pythonExe $datasetScript --out-dir ".\data\finetune_wiseravenshare_agent" --total 6000
+    $datasetForTraining = $datasetPath
+    if ([string]::IsNullOrWhiteSpace($DatasetIdOrPath)) {
+        & $pythonExe $datasetScript --out-dir ".\data\finetune_wiseravenshare_agent" --total 6000
+    }
+    else {
+        if ((Test-Path $DatasetIdOrPath) -and (Get-Item $DatasetIdOrPath).PSIsContainer) {
+            Write-Host "Using external dataset directory: $DatasetIdOrPath"
+        }
+        elseif (Test-Path $DatasetIdOrPath) {
+            Write-Host "Using external dataset file: $DatasetIdOrPath"
+        }
+        else {
+            Write-Host "Using HuggingFace dataset id: $DatasetIdOrPath"
+        }
+        $datasetForTraining = $DatasetIdOrPath
+    }
+
     & $pythonExe $mistakeReplayScript --reports-glob ".\eval\reports\eval-report-*.json" --out-dir ".\data\finetune_wiseravenshare_agent_mistakes"
 
     $timeStamp = Get-Date -Format "yyyyMMdd-HHmmss"
@@ -26,7 +46,7 @@ try {
     $args = @(
         "-u",
         $trainScript,
-        "--dataset-id", $datasetPath,
+        "--dataset-id", $datasetForTraining,
         "--output-dir", $outputDir,
         "--max-steps", "$maxSteps",
         "--max-seq-len", "768",
