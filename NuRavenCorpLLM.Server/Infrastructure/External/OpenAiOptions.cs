@@ -15,6 +15,7 @@ public class OpenAiOptions
     public string BaseUrl { get; set; } = "https://api.openai.com/v1/";
     public string ChatModel { get; set; } = "gpt-4o-mini";
     public string EmbeddingModel { get; set; } = "text-embedding-3-small";
+    public int RequestTimeoutSeconds { get; set; } = 45;
 }
 
 public class OpenAiClient
@@ -47,11 +48,12 @@ public class OpenAiClient
 
         var json = JsonSerializer.Serialize(body);
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
-        using var response = await _http.PostAsync("chat/completions", content, ct);
+        using var timeoutCts = BuildTimeoutToken(ct);
+        using var response = await _http.PostAsync("chat/completions", content, timeoutCts.Token);
         response.EnsureSuccessStatusCode();
 
-        using var stream = await response.Content.ReadAsStreamAsync(ct);
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: timeoutCts.Token);
         var root = doc.RootElement;
 
         var msgContent = root.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString() ?? "";
@@ -85,10 +87,11 @@ public class OpenAiClient
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
-        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var timeoutCts = BuildTimeoutToken(ct);
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
         response.EnsureSuccessStatusCode();
 
-        using var stream = await response.Content.ReadAsStreamAsync(ct);
+        using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token);
         using var reader = new StreamReader(stream, Encoding.UTF8);
 
         int promptTokens = 0, completionTokens = 0;
@@ -135,10 +138,11 @@ public class OpenAiClient
         };
         var json = JsonSerializer.Serialize(body);
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
-        using var response = await _http.PostAsync("embeddings", content, ct);
+        using var timeoutCts = BuildTimeoutToken(ct);
+        using var response = await _http.PostAsync("embeddings", content, timeoutCts.Token);
         response.EnsureSuccessStatusCode();
         using var doc = await JsonDocument.ParseAsync(
-            await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+            await response.Content.ReadAsStreamAsync(timeoutCts.Token), cancellationToken: timeoutCts.Token);
         var arr = doc.RootElement.GetProperty("data")[0].GetProperty("embedding");
         var result = new float[arr.GetArrayLength()];
         int i = 0;
@@ -155,5 +159,13 @@ public class OpenAiClient
     {
         await foreach (var chunk in ChatStreamAsync(request, ct))
             yield return chunk;
+    }
+
+    private CancellationTokenSource BuildTimeoutToken(CancellationToken outerToken)
+    {
+        var timeoutSeconds = Math.Clamp(_opts.RequestTimeoutSeconds, 5, 300);
+        var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(outerToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+        return timeoutCts;
     }
 }
