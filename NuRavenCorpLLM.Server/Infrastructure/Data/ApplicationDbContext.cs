@@ -21,6 +21,8 @@ public class ApplicationDbContext : DbContext
     public DbSet<AssistantKnowledge> AssistantKnowledge => Set<AssistantKnowledge>();
     public DbSet<AssistantLearningSample> AssistantLearningSamples => Set<AssistantLearningSample>();
     public DbSet<AssistantPreferenceSample> AssistantPreferenceSamples => Set<AssistantPreferenceSample>();
+    public DbSet<MediaAgentSession> MediaAgentSessions => Set<MediaAgentSession>();
+    public DbSet<MediaAgentTurn> MediaAgentTurns => Set<MediaAgentTurn>();
 
     public DbSet<DataQuery> DataQueries => Set<DataQuery>();
     public DbSet<DataQueryTemplate> DataQueryTemplates => Set<DataQueryTemplate>();
@@ -61,5 +63,22 @@ public class ApplicationDbContext : DbContext
         modelBuilder.Entity<AgencyExtension>().ToTable("agency_extensions");
         modelBuilder.Entity<UserIdentityProfile>().ToTable("user_identity_profiles");
         modelBuilder.Entity<SystemIdentityRecord>().ToTable("system_identity_records");
+        modelBuilder.Entity<MediaAgentSession>(entity =>
+        {
+            entity.ToTable("media_agent_sessions");
+            entity.HasIndex(x => x.SessionRef).IsUnique();
+            entity.HasIndex(x => new { x.UserId, x.Status, x.CreatedAt });
+            entity.HasIndex(x => new { x.ExternalSessionRef, x.ExtensionKey })
+                  .HasFilter("\"ExternalSessionRef\" IS NOT NULL");
+        });
+        modelBuilder.Entity<MediaAgentTurn>(entity =>
+        {
+            entity.ToTable("media_agent_turns");
+            entity.HasIndex(x => new { x.SessionId, x.TurnIndex });
+            entity.HasOne(x => x.Session)
+                  .WithMany(x => x.Turns)
+                  .HasForeignKey(x => x.SessionId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
     }
 }

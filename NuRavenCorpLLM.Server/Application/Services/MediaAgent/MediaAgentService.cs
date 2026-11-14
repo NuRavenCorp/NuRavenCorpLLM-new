@@ -1,21 +1,27 @@
 // Application/Services/MediaAgent/MediaAgentService.cs
-using System.Text;
+using System.Diagnostics;
 using System.Text.Json;
+using NuRavenCorpLLM.Entities;
+using NuRavenCorpLLM.Infrastructure.Data;
 using NuRavenCorpLLM.Services;
+using Microsoft.EntityFrameworkCore;
 
 namespace NuRavenCorpLLM.Application.Services.MediaAgent;
 
-public sealed class MediaAgentSession
+// In-memory session cache for active streaming sessions
+public sealed class MediaAgentSessionCache
 {
     public string Id { get; init; } = Guid.NewGuid().ToString("N");
     public MediaPlatform Platform { get; init; }
     public Guid UserId { get; init; }
     public string? ExternalSessionRef { get; init; }
+    public string ExtensionKey { get; init; } = "wiseravenshare";
     public DateTime StartedAt { get; init; } = DateTime.UtcNow;
     public List<LlmMessage> History { get; init; } = new();
     public int TurnCount { get; set; }
 }
 
+// Public API shape unchanged so controller/hub don't need changes
 public sealed class AgentTurnResult
 {
     public string SessionId { get; init; } = string.Empty;
@@ -28,10 +34,11 @@ public sealed class AgentTurnResult
 
 public interface IMediaAgentService
 {
-    MediaAgentSession StartSession(MediaPlatform platform, Guid userId, string? externalRef = null);
+    Task<MediaAgentSessionCache> StartSessionAsync(MediaPlatform platform, Guid userId,
+        string? externalRef = null, string extensionKey = "wiseravenshare", CancellationToken ct = default);
     Task<AgentTurnResult> RunTurnAsync(string sessionId, string userInput, CancellationToken ct = default);
-    MediaAgentSession? GetSession(string sessionId);
-    void EndSession(string sessionId);
+    MediaAgentSessionCache? GetSession(string sessionId);
+    Task EndSessionAsync(string sessionId, CancellationToken ct = default);
 }
 
 public class MediaAgentService : IMediaAgentService
@@ -43,175 +50,263 @@ public class MediaAgentService : IMediaAgentService
     private readonly ILlmGateway _llm;
     private readonly IAgentToolRegistry _toolRegistry;
     private readonly IAgentToolExecutor _toolExecutor;
+    private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<MediaAgentService> _logger;
 
-    private readonly Dictionary<string, MediaAgentSession> _sessions = new();
+    private readonly Dictionary<string, MediaAgentSessionCache> _cache = new();
     private readonly Lock _lock = new();
 
     public MediaAgentService(
         ILlmGateway llm,
         IAgentToolRegistry toolRegistry,
         IAgentToolExecutor toolExecutor,
+        IServiceScopeFactory scopeFactory,
         ILogger<MediaAgentService> logger)
     {
         _llm = llm;
         _toolRegistry = toolRegistry;
         _toolExecutor = toolExecutor;
+        _scopeFactory = scopeFactory;
         _logger = logger;
     }
 
-    public MediaAgentSession StartSession(MediaPlatform platform, Guid userId, string? externalRef = null)
+    public async Task<MediaAgentSessionCache> StartSessionAsync(
+        MediaPlatform platform, Guid userId,
+        string? externalRef = null, string extensionKey = "wiseravenshare",
+        CancellationToken ct = default)
     {
-        var session = new MediaAgentSession
+        var cache = new MediaAgentSessionCache
         {
-            Platform = platform,
-            UserId = userId,
-            ExternalSessionRef = externalRef
+            Platform         = platform,
+            UserId           = userId,
+            ExternalSessionRef = externalRef,
+            ExtensionKey     = extensionKey
         };
-        lock (_lock) { _sessions[session.Id] = session; }
-        _logger.LogInformation("MediaAgent session {Id} started for platform {Platform}", session.Id, platform);
-        return session;
+        lock (_lock) { _cache[cache.Id] = cache; }
+
+        // Persist row to DB
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        db.MediaAgentSessions.Add(new MediaAgentSession
+        {
+            SessionRef         = cache.Id,
+            Platform           = (MediaAgentPlatform)(int)platform,
+            UserId             = userId,
+            ExternalSessionRef = externalRef,
+            ExtensionKey       = extensionKey,
+            Status             = MediaAgentSessionStatus.Active,
+            HistoryJson        = "[]"
+        });
+        await db.SaveChangesAsync(ct);
+
+        _logger.LogInformation("MediaAgent session {Id} started — platform={Platform} ext={Ext}",
+            cache.Id, platform, extensionKey);
+        return cache;
     }
 
-    public MediaAgentSession? GetSession(string sessionId)
+    public MediaAgentSessionCache? GetSession(string sessionId)
     {
-        lock (_lock) { return _sessions.GetValueOrDefault(sessionId); }
+        lock (_lock) { return _cache.GetValueOrDefault(sessionId); }
     }
 
-    public void EndSession(string sessionId)
+    public async Task EndSessionAsync(string sessionId, CancellationToken ct = default)
     {
-        lock (_lock) { _sessions.Remove(sessionId); }
+        lock (_lock) { _cache.Remove(sessionId); }
+
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var row = await db.MediaAgentSessions.FirstOrDefaultAsync(x => x.SessionRef == sessionId, ct);
+        if (row is not null)
+        {
+            row.Status    = MediaAgentSessionStatus.Ended;
+            row.EndedAt   = DateTime.UtcNow;
+            row.UpdatedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+        }
+
         _logger.LogInformation("MediaAgent session {Id} ended", sessionId);
     }
 
     public async Task<AgentTurnResult> RunTurnAsync(string sessionId, string userInput, CancellationToken ct = default)
     {
-        MediaAgentSession? session;
-        lock (_lock) { _sessions.TryGetValue(sessionId, out session); }
+        MediaAgentSessionCache? cache;
+        lock (_lock) { _cache.TryGetValue(sessionId, out cache); }
 
-        if (session is null)
+        // DB-fallback: recover session if evicted from memory (e.g. server restart)
+        if (cache is null)
         {
-            return Error(sessionId, "Session not found.");
+            await using var recoverScope = _scopeFactory.CreateAsyncScope();
+            var recoverDb = recoverScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var row = await recoverDb.MediaAgentSessions
+                .AsNoTracking()
+                .FirstOrDefaultAsync(x => x.SessionRef == sessionId
+                    && x.Status == MediaAgentSessionStatus.Active, ct);
+
+            if (row is null) return Error(sessionId, "Session not found.");
+
+            var history = JsonSerializer.Deserialize<List<LlmMessageDto>>(row.HistoryJson)
+                          ?? new();
+            cache = new MediaAgentSessionCache
+            {
+                Platform           = (MediaPlatform)(int)row.Platform,
+                UserId             = row.UserId,
+                ExternalSessionRef = row.ExternalSessionRef,
+                ExtensionKey       = row.ExtensionKey,
+                StartedAt          = row.CreatedAt,
+                TurnCount          = row.TurnCount,
+                History            = history.Select(m => new LlmMessage(m.Role, m.Content)).ToList()
+            };
+            // Restore into cache under original ID
+            var restored = new MediaAgentSessionCache
+            {
+                Platform           = cache.Platform,
+                UserId             = cache.UserId,
+                ExternalSessionRef = cache.ExternalSessionRef,
+                ExtensionKey       = cache.ExtensionKey,
+                StartedAt          = cache.StartedAt,
+                TurnCount          = cache.TurnCount,
+                History            = cache.History
+            };
+            lock (_lock) { _cache[sessionId] = restored; }
+            cache = restored;
         }
-        if (session.TurnCount >= MaxTurns)
-        {
+
+        if (cache.TurnCount >= MaxTurns)
             return Error(sessionId, "Session turn limit reached.");
-        }
 
-        session.History.Add(new LlmMessage("user", userInput));
-        session.TurnCount++;
+        cache.History.Add(new LlmMessage("user", userInput));
+        cache.TurnCount++;
 
-        var tools = _toolRegistry.GetTools(session.Platform).ToList();
-        var allToolResults = new List<ToolExecutionResult>();
+        var tools       = _toolRegistry.GetTools(cache.Platform).ToList();
+        var toolResults = new List<ToolExecutionResult>();
         string? finalText = null;
+        var sw = Stopwatch.StartNew();
 
-        // Agentic tool-call loop: LLM may request multiple tool calls per turn.
+        // Agentic loop
         for (int i = 0; i < MaxToolCallsPerTurn; i++)
         {
-            var request = BuildRequest(session, tools);
-
             LlmResponse response;
             try
             {
-                response = await _llm.CompleteAsync(request, ct);
+                response = await _llm.CompleteAsync(BuildRequest(cache, tools), ct);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "LLM call failed in MediaAgent turn for session {Id}", sessionId);
+                _logger.LogError(ex, "LLM call failed for session {Id}", sessionId);
                 return Error(sessionId, "Assistant model unavailable. Please retry shortly.");
             }
 
-            // No more tool calls — final text response
             if (response.ToolCalls is null or { Count: 0 })
             {
                 finalText = response.Content;
-                session.History.Add(new LlmMessage("assistant", finalText));
+                cache.History.Add(new LlmMessage("assistant", finalText));
                 break;
             }
 
-            // Execute all tool calls the LLM requested
-            var toolCallResults = new List<string>();
+            var toolCallLines = new List<string>();
             foreach (var call in response.ToolCalls)
             {
-                var result = await _toolExecutor.ExecuteAsync(sessionId, session.Platform, call, ct);
-                allToolResults.Add(result);
-                toolCallResults.Add($"Tool {call.Name}: {result.ResultJson ?? result.ErrorMessage}");
+                var result = await _toolExecutor.ExecuteAsync(sessionId, cache.Platform, call, ct);
+                toolResults.Add(result);
+                toolCallLines.Add($"Tool {call.Name}: {result.ResultJson ?? result.ErrorMessage}");
             }
-
-            // Feed tool results back to LLM as a tool/function result message
-            var toolResultContent = string.Join("\n", toolCallResults);
-            session.History.Add(new LlmMessage("tool", toolResultContent));
+            cache.History.Add(new LlmMessage("tool", string.Join("\n", toolCallLines)));
         }
+        sw.Stop();
 
-        // Trim history to sliding window
-        if (session.History.Count > MaxHistoryMessages)
+        // Trim history
+        if (cache.History.Count > MaxHistoryMessages)
         {
-            var trimmed = session.History.Skip(session.History.Count - MaxHistoryMessages).ToList();
-            session.History.Clear();
-            session.History.AddRange(trimmed);
+            var trimmed = cache.History.Skip(cache.History.Count - MaxHistoryMessages).ToList();
+            cache.History.Clear();
+            cache.History.AddRange(trimmed);
         }
+
+        // Persist turn + updated session
+        await PersistTurnAsync(sessionId, cache, userInput, finalText, toolResults,
+            false, null, (int)sw.ElapsedMilliseconds, ct);
 
         return new AgentTurnResult
         {
-            SessionId   = sessionId,
+            SessionId     = sessionId,
             AssistantText = finalText ?? "Actions executed.",
-            ToolResults = allToolResults,
-            TurnCount   = session.TurnCount
+            ToolResults   = toolResults,
+            TurnCount     = cache.TurnCount
         };
     }
 
-    private LlmRequest BuildRequest(MediaAgentSession session, List<LlmTool> tools)
+    private async Task PersistTurnAsync(
+        string sessionId, MediaAgentSessionCache cache,
+        string userInput, string? assistantText,
+        List<ToolExecutionResult> toolResults,
+        bool hasError, string? errorMessage, int latencyMs,
+        CancellationToken ct)
+    {
+        try
+        {
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+
+            var row = await db.MediaAgentSessions.FirstOrDefaultAsync(
+                x => x.SessionRef == sessionId, ct);
+
+            if (row is not null)
+            {
+                row.TurnCount   = cache.TurnCount;
+                row.HistoryJson = JsonSerializer.Serialize(
+                    cache.History.Select(m => new LlmMessageDto(m.Role, m.Content)));
+                row.UpdatedAt   = DateTime.UtcNow;
+            }
+
+            db.MediaAgentTurns.Add(new MediaAgentTurn
+            {
+                SessionId      = row?.Id ?? Guid.Empty,
+                TurnIndex      = cache.TurnCount,
+                UserInput      = userInput,
+                AssistantText  = assistantText,
+                ToolCallsJson  = toolResults.Count > 0
+                    ? JsonSerializer.SerializeToDocument(toolResults.Select(r => r.ToolName))
+                    : null,
+                ToolResultsJson = toolResults.Count > 0
+                    ? JsonSerializer.SerializeToDocument(toolResults.Select(r => new
+                        { tool = r.ToolName, success = r.Success, result = r.ResultJson, error = r.ErrorMessage }))
+                    : null,
+                HasError       = hasError,
+                ErrorMessage   = errorMessage,
+                LatencyMs      = latencyMs
+            });
+
+            await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            // Persistence failure must not break the agent response
+            _logger.LogWarning(ex, "Failed to persist turn for session {Id}", sessionId);
+        }
+    }
+
+    private LlmRequest BuildRequest(MediaAgentSessionCache session, List<LlmTool> tools)
     {
         var systemPrompt = BuildSystemPrompt(session.Platform);
         var messages = new List<LlmMessage> { new("system", systemPrompt) };
-
-        // Add conversation history (sliding window)
         var historyStart = Math.Max(0, session.History.Count - MaxHistoryMessages);
         messages.AddRange(session.History.Skip(historyStart));
-
-        return new LlmRequest
-        {
-            Messages    = messages,
-            Tools       = tools,
-            Temperature = 0.3,
-            MaxTokens   = 800
-        };
+        return new LlmRequest { Messages = messages, Tools = tools, Temperature = 0.3, MaxTokens = 800 };
     }
 
     private static string BuildSystemPrompt(MediaPlatform platform) => platform switch
     {
-        MediaPlatform.Podcast => """
-            You are an AI production agent for a live podcast. Your role is to assist the host by
-            monitoring the conversation, fact-checking claims, managing chapters, and acting as a
-            co-host when asked. Use the available tools to take platform actions. Be concise.
-            Only call tools when you have clear reason. Prioritise coherence and low latency.
-            Creator identity: Arnold Spence (NuRavenCorpLLM).
-            """,
-
-        MediaPlatform.Karaoke => """
-            You are an AI karaoke host agent. Monitor singer performance, manage the song queue,
-            adjust audio settings on request, and deliver engaging commentary. Use tools to
-            control the platform. Keep responses short and energetic. Voice commands from singers
-            should be translated into tool calls immediately.
-            Creator identity: Arnold Spence (NuRavenCorpLLM).
-            """,
-
-        MediaPlatform.GoLive => """
-            You are a live stream moderation and production agent. Monitor the video feed,
-            host speech, and chat simultaneously. Trigger overlays, switch cameras, enforce
-            content policy, and summarize audience engagement for the host. Act fast — latency
-            matters. Only call tools when explicitly warranted.
-            Creator identity: Arnold Spence (NuRavenCorpLLM).
-            """,
-
-        _ => "You are an AI media agent. Use the available tools to assist the host."
+        MediaPlatform.Podcast => "You are an AI production agent for a live podcast. Assist the host by monitoring conversation, fact-checking claims, managing chapters, and acting as co-host. Use tools to take platform actions. Be concise. Creator: Arnold Spence (NuRavenCorpLLM).",
+        MediaPlatform.Karaoke => "You are an AI karaoke host agent. Monitor singer performance, manage the song queue, adjust audio settings on request, and deliver engaging commentary. Keep responses short and energetic. Creator: Arnold Spence (NuRavenCorpLLM).",
+        MediaPlatform.GoLive  => "You are a live stream moderation and production agent. Monitor video feed, host speech, and chat. Trigger overlays, switch cameras, enforce content policy, and summarize audience engagement. Act fast. Creator: Arnold Spence (NuRavenCorpLLM).",
+        _ => "You are an AI media agent. Use available tools to assist the host."
     };
 
     private static AgentTurnResult Error(string sessionId, string message) => new()
     {
-        SessionId    = sessionId,
-        HasError     = true,
-        ErrorMessage = message,
-        AssistantText = message
+        SessionId = sessionId, HasError = true, ErrorMessage = message, AssistantText = message
     };
+
+    private sealed record LlmMessageDto(string Role, string Content);
 }
+

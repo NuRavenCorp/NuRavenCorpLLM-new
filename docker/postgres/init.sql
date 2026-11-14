@@ -548,6 +548,55 @@ CREATE INDEX IF NOT EXISTS "IX_assistant_preference_samples_conversation_deleted
 CREATE INDEX IF NOT EXISTS "IX_assistant_preference_samples_user_deleted_created"
     ON assistant_preference_samples ("UserId", "IsDeleted", "CreatedAt" DESC);
 
+-- ---------------------------------------------------------------------------
+-- Media agent session persistence
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS media_agent_sessions (
+    "Id"                 uuid                     PRIMARY KEY DEFAULT uuid_generate_v4(),
+    "SessionRef"         character varying(80)    NOT NULL,
+    "Platform"           integer                  NOT NULL DEFAULT 0,
+    "UserId"             uuid                     NOT NULL,
+    "ExternalSessionRef" character varying(200),
+    "ExtensionKey"       character varying(80)    NOT NULL DEFAULT 'wiseravenshare',
+    "Status"             integer                  NOT NULL DEFAULT 0,
+    "TurnCount"          integer                  NOT NULL DEFAULT 0,
+    "HistoryJson"        text                     NOT NULL DEFAULT '[]',
+    "EndedAt"            timestamp with time zone,
+    "CreatedAt"          timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"          timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"          boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"          timestamp with time zone
+);
+
+CREATE TABLE IF NOT EXISTS media_agent_turns (
+    "Id"              uuid                     PRIMARY KEY DEFAULT uuid_generate_v4(),
+    "SessionId"       uuid                     NOT NULL,
+    "TurnIndex"       integer                  NOT NULL DEFAULT 0,
+    "UserInput"       text                     NOT NULL DEFAULT '',
+    "AssistantText"   text,
+    "ToolCallsJson"   jsonb,
+    "ToolResultsJson" jsonb,
+    "HasError"        boolean                  NOT NULL DEFAULT false,
+    "ErrorMessage"    character varying(2000),
+    "LatencyMs"       integer                  NOT NULL DEFAULT 0,
+    "CreatedAt"       timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"       timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"       boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"       timestamp with time zone,
+    CONSTRAINT "FK_media_agent_turns_session" FOREIGN KEY ("SessionId")
+        REFERENCES media_agent_sessions ("Id") ON DELETE CASCADE
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_media_agent_sessions_sessionref"
+    ON media_agent_sessions ("SessionRef");
+CREATE INDEX IF NOT EXISTS "IX_media_agent_sessions_user_status_created"
+    ON media_agent_sessions ("UserId", "Status", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_media_agent_sessions_externalref_extension"
+    ON media_agent_sessions ("ExternalSessionRef", "ExtensionKey")
+    WHERE "ExternalSessionRef" IS NOT NULL;
+CREATE INDEX IF NOT EXISTS "IX_media_agent_turns_session_index"
+    ON media_agent_turns ("SessionId", "TurnIndex");
+
 -- Vector similarity indexes (HNSW — fast approximate nearest-neighbour)
 CREATE INDEX IF NOT EXISTS "IX_assistant_knowledge_embedding"      ON assistant_knowledge      USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX IF NOT EXISTS "IX_CraftPrinciples_Embedding"          ON "CraftPrinciples"        USING hnsw ("Embedding" vector_cosine_ops);
@@ -618,3 +667,27 @@ SELECT
 WHERE NOT EXISTS (
     SELECT 1 FROM agency_extensions WHERE "Key" = 'wiseravenshare'
 );
+
+-- Platform-specific extension registrations
+INSERT INTO agency_extensions
+    ("Key", "DisplayName", "BaseUrl", "RouterPath", "SchemaPath", "MetadataJson", "IsEnabled", "IsAgencyExtension", "CreatedAt", "UpdatedAt", "IsDeleted")
+SELECT k, n, 'https://wiseravenshare.com', r, s, m, true, true, NOW(), NOW(), false
+FROM (VALUES
+    ('wiseravenshare-podcast', 'Wiseravenshare Podcast', '/agent/podcast/execute', '/agent/podcast/schemas', '{"platform":"podcast","capabilities":["chapter_markers","research_notes","clip_highlights","co_host","audience_qa"]}'),
+    ('wiseravenshare-karaoke', 'Wiseravenshare Karaoke', '/agent/karaoke/execute', '/agent/karaoke/schemas', '{"platform":"karaoke","capabilities":["tempo","lyric_speed","queue","vocal_key","audio_effects","scoring"]}'),
+    ('wiseravenshare-golive',  'Wiseravenshare Go Live', '/agent/golive/execute',  '/agent/golive/schemas',  '{"platform":"golive","capabilities":["overlays","camera","mute","blur","chat_moderation","audience_summary"]}')
+) AS t(k, n, r, s, m)
+WHERE NOT EXISTS (SELECT 1 FROM agency_extensions WHERE "Key" = k);
+
+-- Integration + agent configuration identity records
+INSERT INTO system_identity_records
+    ("Key", "Value", "Description", "IsLocked", "CreatedAt", "UpdatedAt", "IsDeleted")
+SELECT k, v, d, false, NOW(), NOW(), false
+FROM (VALUES
+    ('integration.wiseravenshare.name',     'Wiseravenshare',              'Display name of the primary Wiseravenshare extension.'),
+    ('integration.wiseravenshare.base_url',  'https://wiseravenshare.com',  'Base URL for Wiseravenshare API calls.'),
+    ('integration.wiseravenshare.platforms', 'podcast,karaoke,golive',      'Comma-separated media platforms enabled on Wiseravenshare.'),
+    ('agent.max_tools_per_turn',             '5',                           'Maximum tool calls the media agent may make in one turn.'),
+    ('agent.max_history_messages',           '24',                          'Sliding context window size for media agent sessions.')
+) AS t(k, v, d)
+WHERE NOT EXISTS (SELECT 1 FROM system_identity_records WHERE "Key" = k);

@@ -503,6 +503,53 @@ CREATE INDEX IF NOT EXISTS "IX_assistant_preference_samples_conversation_deleted
     ON assistant_preference_samples ("ConversationId", "IsDeleted", "CreatedAt" DESC);
 CREATE INDEX IF NOT EXISTS "IX_assistant_preference_samples_user_deleted_created"
     ON assistant_preference_samples ("UserId", "IsDeleted", "CreatedAt" DESC);
+
+CREATE TABLE IF NOT EXISTS media_agent_sessions (
+    "Id"                uuid PRIMARY KEY,
+    "SessionRef"        character varying(80) NOT NULL,
+    "Platform"          integer NOT NULL DEFAULT 0,
+    "UserId"            uuid NOT NULL,
+    "ExternalSessionRef" character varying(200) NULL,
+    "ExtensionKey"      character varying(80) NOT NULL DEFAULT 'wiseravenshare',
+    "Status"            integer NOT NULL DEFAULT 0,
+    "TurnCount"         integer NOT NULL DEFAULT 0,
+    "HistoryJson"       text NOT NULL DEFAULT '[]',
+    "EndedAt"           timestamp with time zone NULL,
+    "CreatedAt"         timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"         timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"         boolean NOT NULL DEFAULT false,
+    "DeletedAt"         timestamp with time zone NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_media_agent_sessions_sessionref"
+    ON media_agent_sessions ("SessionRef");
+CREATE INDEX IF NOT EXISTS "IX_media_agent_sessions_user_status_created"
+    ON media_agent_sessions ("UserId", "Status", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_media_agent_sessions_externalref_extension"
+    ON media_agent_sessions ("ExternalSessionRef", "ExtensionKey")
+    WHERE "ExternalSessionRef" IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS media_agent_turns (
+    "Id"              uuid PRIMARY KEY,
+    "SessionId"       uuid NOT NULL,
+    "TurnIndex"       integer NOT NULL DEFAULT 0,
+    "UserInput"       text NOT NULL DEFAULT '',
+    "AssistantText"   text NULL,
+    "ToolCallsJson"   jsonb NULL,
+    "ToolResultsJson" jsonb NULL,
+    "HasError"        boolean NOT NULL DEFAULT false,
+    "ErrorMessage"    character varying(2000) NULL,
+    "LatencyMs"       integer NOT NULL DEFAULT 0,
+    "CreatedAt"       timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"       timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"       boolean NOT NULL DEFAULT false,
+    "DeletedAt"       timestamp with time zone NULL,
+    CONSTRAINT "FK_media_agent_turns_session" FOREIGN KEY ("SessionId")
+        REFERENCES media_agent_sessions ("Id") ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS "IX_media_agent_turns_session_index"
+    ON media_agent_turns ("SessionId", "TurnIndex");
 """;
 
     db.Database.ExecuteSqlRaw(sql);
@@ -539,8 +586,59 @@ CREATE INDEX IF NOT EXISTS "IX_assistant_preference_samples_user_deleted_created
             RouterPath = "/agent/router/execute",
             SchemaPath = "/agent/router/schemas",
             IsEnabled = true,
-            IsAgencyExtension = true
+            IsAgencyExtension = true,
+            MetadataJson = """{"description":"Primary Wiseravenshare agency extension","platforms":["podcast","karaoke","golive"]}"""
         });
+    }
+
+    // Platform-specific extension registrations so each platform is independently addressable
+    var platformExtensions = new[]
+    {
+        ("wiseravenshare-podcast", "Wiseravenshare Podcast", "/agent/podcast/execute",  "/agent/podcast/schemas",  """{"platform":"podcast","capabilities":["chapter_markers","research_notes","clip_highlights","co_host","audience_qa"]}"""),
+        ("wiseravenshare-karaoke", "Wiseravenshare Karaoke", "/agent/karaoke/execute",  "/agent/karaoke/schemas",  """{"platform":"karaoke","capabilities":["tempo","lyric_speed","queue","vocal_key","audio_effects","scoring"]}"""),
+        ("wiseravenshare-golive",  "Wiseravenshare Go Live", "/agent/golive/execute",   "/agent/golive/schemas",   """{"platform":"golive","capabilities":["overlays","camera","mute","blur","chat_moderation","audience_summary"]}"""),
+    };
+
+    foreach (var (key, name, routerPath, schemaPath, meta) in platformExtensions)
+    {
+        if (!db.AgencyExtensions.Any(x => x.Key == key))
+        {
+            db.AgencyExtensions.Add(new AgencyExtension
+            {
+                Key = key,
+                DisplayName = name,
+                BaseUrl = "https://wiseravenshare.com",
+                RouterPath = routerPath,
+                SchemaPath = schemaPath,
+                IsEnabled = true,
+                IsAgencyExtension = true,
+                MetadataJson = meta
+            });
+        }
+    }
+
+    // Wiseravenshare integration identity records
+    var identitySeeds = new[]
+    {
+        ("integration.wiseravenshare.name",    "Wiseravenshare",             "Display name of the primary Wiseravenshare extension."),
+        ("integration.wiseravenshare.base_url", "https://wiseravenshare.com", "Base URL for Wiseravenshare API calls."),
+        ("integration.wiseravenshare.platforms","podcast,karaoke,golive",     "Comma-separated media platforms enabled on Wiseravenshare."),
+        ("agent.max_tools_per_turn",            "5",                          "Maximum tool calls the media agent may make in one turn."),
+        ("agent.max_history_messages",          "24",                         "Sliding context window size for media agent sessions."),
+    };
+
+    foreach (var (key, value, description) in identitySeeds)
+    {
+        if (!db.SystemIdentityRecords.Any(x => x.Key == key))
+        {
+            db.SystemIdentityRecords.Add(new SystemIdentityRecord
+            {
+                Key = key,
+                Value = value,
+                Description = description,
+                IsLocked = false
+            });
+        }
     }
 
     if (db.ChangeTracker.HasChanges())

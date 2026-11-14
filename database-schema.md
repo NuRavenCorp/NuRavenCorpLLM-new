@@ -613,5 +613,56 @@ CREATE INDEX "IX_assistant_preference_samples_conversation_deleted_created" ON a
 CREATE INDEX "IX_assistant_preference_samples_user_deleted_created" ON assistant_preference_samples ("UserId", "IsDeleted", "CreatedAt" DESC);
 
 
+-- Media agent session persistence
+CREATE TABLE media_agent_sessions (
+    "Id"                 uuid PRIMARY KEY,
+    "SessionRef"         character varying(80) NOT NULL,
+    "Platform"           integer NOT NULL,
+    "UserId"             uuid NOT NULL,
+    "ExternalSessionRef" character varying(200),
+    "ExtensionKey"       character varying(80) NOT NULL DEFAULT 'wiseravenshare',
+    "Status"             integer NOT NULL DEFAULT 0,
+    "TurnCount"          integer NOT NULL DEFAULT 0,
+    "HistoryJson"        text NOT NULL DEFAULT '[]',
+    "EndedAt"            timestamp with time zone,
+    "CreatedAt"          timestamp with time zone NOT NULL,
+    "UpdatedAt"          timestamp with time zone NOT NULL,
+    "IsDeleted"          boolean NOT NULL,
+    "DeletedAt"          timestamp with time zone
+);
+
+
+CREATE TABLE media_agent_turns (
+    "Id"              uuid PRIMARY KEY,
+    "SessionId"       uuid NOT NULL,
+    "TurnIndex"       integer NOT NULL,
+    "UserInput"       text NOT NULL,
+    "AssistantText"   text,
+    "ToolCallsJson"   jsonb,
+    "ToolResultsJson" jsonb,
+    "HasError"        boolean NOT NULL,
+    "ErrorMessage"    character varying(2000),
+    "LatencyMs"       integer NOT NULL,
+    "CreatedAt"       timestamp with time zone NOT NULL,
+    "UpdatedAt"       timestamp with time zone NOT NULL,
+    "IsDeleted"       boolean NOT NULL,
+    "DeletedAt"       timestamp with time zone,
+    CONSTRAINT "FK_media_agent_turns_session" FOREIGN KEY ("SessionId")
+        REFERENCES media_agent_sessions ("Id") ON DELETE CASCADE
+);
+
+
+CREATE UNIQUE INDEX "IX_media_agent_sessions_sessionref" ON media_agent_sessions ("SessionRef");
+
+
+CREATE INDEX "IX_media_agent_sessions_user_status_created" ON media_agent_sessions ("UserId", "Status", "CreatedAt" DESC);
+
+
+CREATE INDEX "IX_media_agent_sessions_externalref_extension" ON media_agent_sessions ("ExternalSessionRef", "ExtensionKey") WHERE "ExternalSessionRef" IS NOT NULL;
+
+
+CREATE INDEX "IX_media_agent_turns_session_index" ON media_agent_turns ("SessionId", "TurnIndex");
+
+
 
 ```

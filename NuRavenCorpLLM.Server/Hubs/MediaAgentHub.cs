@@ -52,7 +52,7 @@ public class MediaAgentHub : Hub
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, SessionGroup(sessionId));
     }
 
-    // Real-time input directly through SignalR (alternative to REST endpoint).
+    // Real-time input directly through SignalR
     public async Task SendInput(string sessionId, string input)
     {
         var session = _agent.GetSession(sessionId);

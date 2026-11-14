@@ -29,7 +29,7 @@ public class MediaAgentController : ControllerBase
 
     // POST /api/media-agent/sessions
     [HttpPost("sessions")]
-    public IActionResult StartSession([FromBody] StartSessionDto dto)
+    public async Task<IActionResult> StartSession([FromBody] StartSessionDto dto, CancellationToken ct)
     {
         if (!Enum.TryParse<MediaPlatform>(dto.Platform, true, out var platform))
         {
@@ -37,7 +37,8 @@ public class MediaAgentController : ControllerBase
         }
 
         var userId = User.GetUserId();
-        var session = _agent.StartSession(platform, userId, dto.ExternalRef?.Trim());
+        var extensionKey = string.IsNullOrWhiteSpace(dto.ExtensionKey) ? "wiseravenshare" : dto.ExtensionKey.Trim();
+        var session = await _agent.StartSessionAsync(platform, userId, dto.ExternalRef?.Trim(), extensionKey, ct);
 
         return Ok(new
         {
@@ -45,6 +46,7 @@ public class MediaAgentController : ControllerBase
             platform    = session.Platform.ToString(),
             userId      = session.UserId,
             startedAt   = session.StartedAt,
+            extensionKey = session.ExtensionKey,
             externalRef = session.ExternalSessionRef
         });
     }
@@ -123,12 +125,12 @@ public class MediaAgentController : ControllerBase
 
     // DELETE /api/media-agent/sessions/{sessionId}
     [HttpDelete("sessions/{sessionId}")]
-    public IActionResult EndSession(string sessionId)
+    public async Task<IActionResult> EndSession(string sessionId, CancellationToken ct)
     {
         var session = _agent.GetSession(sessionId);
         if (session is null) return NotFound(new { message = "Session not found." });
 
-        _agent.EndSession(sessionId);
+        await _agent.EndSessionAsync(sessionId, ct);
         return NoContent();
     }
 
@@ -149,6 +151,6 @@ public class MediaAgentController : ControllerBase
         }));
     }
 
-    public sealed record StartSessionDto(string Platform, string? ExternalRef);
+    public sealed record StartSessionDto(string Platform, string? ExternalRef, string? ExtensionKey);
     public sealed record AgentEventDto(string Input);
 }
