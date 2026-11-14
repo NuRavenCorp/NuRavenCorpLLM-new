@@ -3,10 +3,13 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using NuRavenCorpLLM.Application.Services.Assistant;
 using NuRavenCorpLLM.Core.Interfaces.Repositories.Assistant;
 using NuRavenCorpLLM.Infrastructure.External;
+using NuRavenCorpLLM.Infrastructure.Data;
 using NuRavenCorpLLM.Services;
 using OpenQA.Selenium;
 using SendGrid.Helpers.Errors.Model;
@@ -46,15 +49,18 @@ public record AssistantStreamEvent(string Type, string? Delta, AssistantStreamMe
 
 public class AssistantOptions
 {
+    public string? SystemPrompt { get; set; }
     public string DefaultSystemPrompt { get; set; } = @"
-You are WiseRaven, the in-app AI assistant for WiseRavenShare.
+You are NuRavenCorpLLM, an independent AI agency hub.
+You can operate without any specific platform and may use connected platforms as extensions.
+Wiseravenshare is one extension of your agency, not your sole runtime.
 
 Core behavior:
 - Be accurate, cite sources when using retrieved knowledge.
 - Prefer concise answers; expand only if the user asks.
 - Never invent facts. If unsure, say so and offer to search the web.
 - Respect user privacy; never reveal other users' private data.
-- Use the WiseRavenShare platform context and connected local folder knowledge when relevant.
+- Use extension context (including Wiseravenshare) only when relevant.
 ";
     public int MaxHistoryMessages { get; set; } = 20;
     public int RagTopK { get; set; } = 6;
@@ -76,6 +82,7 @@ public class AssistantOrchestrator : IAssistantOrchestrator
     private readonly IAssistantPersonaService _persona;
     private readonly OpenAiClient _openAi;
     private readonly PromptBuilder _promptBuilder;
+    private readonly ApplicationDbContext _db;
     private readonly AssistantOptions _opts;
     private readonly ILogger<AssistantOrchestrator> _logger;
 
@@ -91,6 +98,7 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         IAssistantPersonaService persona,
         OpenAiClient openAi,
         PromptBuilder promptBuilder,
+        ApplicationDbContext db,
         IOptions<AssistantOptions> opts,
         ILogger<AssistantOrchestrator> logger)
     {
@@ -105,6 +113,7 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         _persona = persona;
         _openAi = openAi;
         _promptBuilder = promptBuilder;
+        _db = db;
         _opts = opts.Value;
         _logger = logger;
     }
@@ -141,6 +150,7 @@ public class AssistantOrchestrator : IAssistantOrchestrator
             Status = AssistantMessageStatus.Complete
         };
         await _msgRepo.AddAsync(userMsg);
+        await TryCapturePreferredNameAsync(userId, userText, ct);
 
         // 2. Safety
         if (!await _safety.IsSafeAsync(userText, ct))
@@ -165,7 +175,10 @@ public class AssistantOrchestrator : IAssistantOrchestrator
             .Select(m => new LlmMessage(m.Role.ToString().ToLowerInvariant(), m.Content))
             .ToList();
 
-        var systemPrompt = _persona.BuildSystemPrompt(conv.Persona, _opts.DefaultSystemPrompt);
+        var basePrompt = string.IsNullOrWhiteSpace(_opts.SystemPrompt) ? _opts.DefaultSystemPrompt : _opts.SystemPrompt;
+        var systemPrompt = _persona.BuildSystemPrompt(conv.Persona, basePrompt);
+        var shouldUseNameThisReply = ShouldUsePreferredNameThisReply(conversationId, userId, conv.MessageCount);
+        systemPrompt += "\n\n" + await BuildIdentityProtocolPromptAsync(userId, shouldUseNameThisReply, ct);
 
         var groundedContext = _promptBuilder.BuildContext(ragHits, webSnippets);
         if (!string.IsNullOrEmpty(groundedContext))
@@ -236,6 +249,7 @@ public class AssistantOrchestrator : IAssistantOrchestrator
             Status = AssistantMessageStatus.Complete
         };
         await _msgRepo.AddAsync(userMsg);
+        await TryCapturePreferredNameAsync(userId, userText, ct);
 
         if (!await _safety.IsSafeAsync(userText, ct))
         {
@@ -252,7 +266,10 @@ public class AssistantOrchestrator : IAssistantOrchestrator
             : Array.Empty<WebSnippet>();
 
         var groundedContext = _promptBuilder.BuildContext(ragHits, webSnippets);
-        var systemPrompt = _persona.BuildSystemPrompt(conv.Persona, _opts.DefaultSystemPrompt);
+        var basePrompt = string.IsNullOrWhiteSpace(_opts.SystemPrompt) ? _opts.DefaultSystemPrompt : _opts.SystemPrompt;
+        var systemPrompt = _persona.BuildSystemPrompt(conv.Persona, basePrompt);
+        var shouldUseNameThisReply = ShouldUsePreferredNameThisReply(conversationId, userId, conv.MessageCount);
+        systemPrompt += "\n\n" + await BuildIdentityProtocolPromptAsync(userId, shouldUseNameThisReply, ct);
         if (!string.IsNullOrEmpty(groundedContext))
             systemPrompt += "\n\n" + groundedContext;
 
@@ -357,4 +374,107 @@ public class AssistantOrchestrator : IAssistantOrchestrator
             message.Status.ToString(),
             message.CreatedAt,
             message.UpdatedAt);
+
+    private async Task<string> BuildIdentityProtocolPromptAsync(Guid userId, bool useNameThisReply, CancellationToken ct)
+    {
+        var creatorName = await _db.SystemIdentityRecords
+            .AsNoTracking()
+            .Where(x => !x.IsDeleted && x.Key == "creator.primary_name")
+            .Select(x => x.Value)
+            .FirstOrDefaultAsync(ct) ?? "Arnold Spence";
+
+        var profile = userId == Guid.Empty
+            ? null
+            : await _db.UserIdentityProfiles
+                .AsNoTracking()
+                .FirstOrDefaultAsync(x => !x.IsDeleted && x.UserId == userId, ct);
+
+        var user = userId == Guid.Empty
+            ? null
+            : await _db.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(x => !x.IsDeleted && x.Id == userId, ct);
+
+        var preferredName = profile is { UsePreferredName: true } && !string.IsNullOrWhiteSpace(profile.PreferredName)
+            ? profile.PreferredName.Trim()
+            : !string.IsNullOrWhiteSpace(user?.DisplayName)
+                ? user.DisplayName.Trim()
+                : null;
+
+        var sb = new StringBuilder();
+        sb.AppendLine("IDENTITY PROTOCOL:");
+        sb.AppendLine($"- Creator superuser (highest-priority identity): {creatorName}.");
+        sb.AppendLine("- If asked who your creator is, answer with the creator superuser name above.");
+        sb.AppendLine("- Respect user identity preferences and names from profile memory.");
+        sb.AppendLine("- Use preferred-name addressing intermittently with target cadence near 23% of replies, not every reply.");
+        if (!string.IsNullOrWhiteSpace(preferredName))
+        {
+            if (useNameThisReply)
+            {
+                sb.AppendLine($"- In this reply, address the current user as \"{preferredName}\" naturally once.");
+            }
+            else
+            {
+                sb.AppendLine($"- In this reply, avoid direct-name salutation; still retain \"{preferredName}\" in memory.");
+            }
+        }
+        else
+        {
+            sb.AppendLine("- No stored preferred name exists for this user yet; ask once for a preferred name when appropriate.");
+        }
+
+        return sb.ToString().Trim();
+    }
+
+    private static bool ShouldUsePreferredNameThisReply(Guid conversationId, Guid userId, int messageCount)
+    {
+        var turnIndex = (messageCount / 2) + 1;
+        var raw = HashCode.Combine(conversationId, userId, turnIndex);
+        var bucket = Math.Abs(raw % 100);
+        return bucket < 23;
+    }
+
+    private async Task TryCapturePreferredNameAsync(Guid userId, string userText, CancellationToken ct)
+    {
+        if (userId == Guid.Empty || string.IsNullOrWhiteSpace(userText))
+        {
+            return;
+        }
+
+        var match = Regex.Match(
+            userText,
+            @"\b(?:my name is|call me|i go by)\s+([A-Za-z][A-Za-z\-' ]{0,78}[A-Za-z])\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        if (!match.Success)
+        {
+            return;
+        }
+
+        var candidate = match.Groups[1].Value.Trim();
+        if (candidate.Length < 2)
+        {
+            return;
+        }
+
+        var profile = await _db.UserIdentityProfiles.FirstOrDefaultAsync(x => !x.IsDeleted && x.UserId == userId, ct);
+        if (profile is null)
+        {
+            profile = new UserIdentityProfile
+            {
+                UserId = userId,
+                PreferredName = candidate,
+                UsePreferredName = true
+            };
+            _db.UserIdentityProfiles.Add(profile);
+        }
+        else
+        {
+            profile.PreferredName = candidate;
+            profile.UsePreferredName = true;
+            profile.UpdatedAt = DateTime.UtcNow;
+        }
+
+        await _db.SaveChangesAsync(ct);
+    }
 }
