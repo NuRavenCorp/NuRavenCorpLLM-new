@@ -664,5 +664,62 @@ CREATE INDEX "IX_media_agent_sessions_externalref_extension" ON media_agent_sess
 CREATE INDEX "IX_media_agent_turns_session_index" ON media_agent_turns ("SessionId", "TurnIndex");
 
 
+-- Website actions bridge persistence
+CREATE TABLE karaoke_tracks (
+    "Id"        uuid PRIMARY KEY,
+    "Title"     character varying(160) NOT NULL,
+    "Artist"    character varying(160),
+    "TrackUrl"  character varying(2000),
+    "Source"    character varying(80) NOT NULL DEFAULT 'karaoke_tracks',
+    "CreatedAt" timestamp with time zone NOT NULL,
+    "UpdatedAt" timestamp with time zone NOT NULL,
+    "IsDeleted" boolean NOT NULL,
+    "DeletedAt" timestamp with time zone
+);
+
+
+CREATE TABLE karaoke_song_files (
+    "Id"          uuid PRIMARY KEY,
+    "OwnerUserId" uuid NOT NULL,
+    "Title"       character varying(160) NOT NULL,
+    "Artist"      character varying(160),
+    "FileUrl"     character varying(2000) NOT NULL,
+    "IsPublic"    boolean NOT NULL DEFAULT false,
+    "CreatedAt"   timestamp with time zone NOT NULL,
+    "UpdatedAt"   timestamp with time zone NOT NULL,
+    "IsDeleted"   boolean NOT NULL,
+    "DeletedAt"   timestamp with time zone
+);
+
+
+CREATE TABLE live_stream_sessions (
+    "Id"          uuid PRIMARY KEY,
+    "OwnerUserId" uuid NOT NULL,
+    "StreamTitle" character varying(160) NOT NULL DEFAULT '',
+    "Scene"       character varying(80) NOT NULL DEFAULT 'default',
+    "IsLive"      boolean NOT NULL DEFAULT false,
+    "MicMuted"    boolean NOT NULL DEFAULT false,
+    "CreatedAt"   timestamp with time zone NOT NULL,
+    "UpdatedAt"   timestamp with time zone NOT NULL,
+    "IsDeleted"   boolean NOT NULL,
+    "DeletedAt"   timestamp with time zone
+);
+
+
+CREATE INDEX "IX_karaoke_tracks_title" ON karaoke_tracks ("Title");
+
+
+CREATE INDEX "IX_karaoke_tracks_artist" ON karaoke_tracks ("Artist");
+
+
+CREATE INDEX "IX_karaoke_song_files_owner_public_created" ON karaoke_song_files ("OwnerUserId", "IsPublic", "CreatedAt" DESC);
+
+
+CREATE INDEX "IX_karaoke_song_files_title" ON karaoke_song_files ("Title");
+
+
+CREATE INDEX "IX_live_stream_sessions_owner_live_updated" ON live_stream_sessions ("OwnerUserId", "IsLive", "UpdatedAt" DESC);
+
+
 
 ```

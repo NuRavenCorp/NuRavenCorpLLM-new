@@ -7,6 +7,7 @@ import { SourceChipBar } from '../../components/ai/SourceChipBar';
 import { StreamingAnswer } from '../../components/ai/StreamingAnswer';
 import { OutputRenderer } from '../../components/ai/OutputRenderer';
 import { HistoryDrawer } from '../../components/ai/HistoryDrawer';
+import WiseRavenAiController from '../../components/ai/WiseRavenAiController';
 import { useAiData } from '../../hooks/useAiData';
 import { aiDataService } from '../../services/aiDataService';
 
@@ -57,6 +58,14 @@ export default function AiCommandCenter() {
             )}
           </AnimatePresence>
         </main>
+      </div>
+
+      <div style={{ marginTop: '1rem' }}>
+        <WiseRavenAiController
+          onKaraokeCommand={() => {}}
+          onPodcastCommand={() => {}}
+          onLiveCommand={() => {}}
+        />
       </div>
 
       <HistoryDrawer open={showHistory} onClose={() => setShowHistory(false)} onPick={ask} />

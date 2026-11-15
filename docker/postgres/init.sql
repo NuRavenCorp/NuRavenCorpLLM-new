@@ -597,6 +597,53 @@ CREATE INDEX IF NOT EXISTS "IX_media_agent_sessions_externalref_extension"
 CREATE INDEX IF NOT EXISTS "IX_media_agent_turns_session_index"
     ON media_agent_turns ("SessionId", "TurnIndex");
 
+CREATE TABLE IF NOT EXISTS karaoke_tracks (
+    "Id"        uuid                     PRIMARY KEY DEFAULT uuid_generate_v4(),
+    "Title"     character varying(160)   NOT NULL DEFAULT '',
+    "Artist"    character varying(160),
+    "TrackUrl"  character varying(2000),
+    "Source"    character varying(80)    NOT NULL DEFAULT 'karaoke_tracks',
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted" boolean                  NOT NULL DEFAULT false,
+    "DeletedAt" timestamp with time zone
+);
+
+CREATE TABLE IF NOT EXISTS karaoke_song_files (
+    "Id"          uuid                     PRIMARY KEY DEFAULT uuid_generate_v4(),
+    "OwnerUserId" uuid                     NOT NULL,
+    "Title"       character varying(160)   NOT NULL DEFAULT '',
+    "Artist"      character varying(160),
+    "FileUrl"     character varying(2000)  NOT NULL DEFAULT '',
+    "IsPublic"    boolean                  NOT NULL DEFAULT false,
+    "CreatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"   boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"   timestamp with time zone
+);
+
+CREATE TABLE IF NOT EXISTS live_stream_sessions (
+    "Id"          uuid                     PRIMARY KEY DEFAULT uuid_generate_v4(),
+    "OwnerUserId" uuid                     NOT NULL,
+    "StreamTitle" character varying(160)   NOT NULL DEFAULT '',
+    "Scene"       character varying(80)    NOT NULL DEFAULT 'default',
+    "IsLive"      boolean                  NOT NULL DEFAULT false,
+    "MicMuted"    boolean                  NOT NULL DEFAULT false,
+    "CreatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"   boolean                  NOT NULL DEFAULT false,
+    "DeletedAt"   timestamp with time zone
+);
+
+CREATE INDEX IF NOT EXISTS "IX_karaoke_tracks_title" ON karaoke_tracks ("Title");
+CREATE INDEX IF NOT EXISTS "IX_karaoke_tracks_artist" ON karaoke_tracks ("Artist");
+CREATE INDEX IF NOT EXISTS "IX_karaoke_song_files_owner_public_created"
+    ON karaoke_song_files ("OwnerUserId", "IsPublic", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_karaoke_song_files_title"
+    ON karaoke_song_files ("Title");
+CREATE INDEX IF NOT EXISTS "IX_live_stream_sessions_owner_live_updated"
+    ON live_stream_sessions ("OwnerUserId", "IsLive", "UpdatedAt" DESC);
+
 -- Vector similarity indexes (HNSW — fast approximate nearest-neighbour)
 CREATE INDEX IF NOT EXISTS "IX_assistant_knowledge_embedding"      ON assistant_knowledge      USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX IF NOT EXISTS "IX_CraftPrinciples_Embedding"          ON "CraftPrinciples"        USING hnsw ("Embedding" vector_cosine_ops);

@@ -23,6 +23,9 @@ public class ApplicationDbContext : DbContext
     public DbSet<AssistantPreferenceSample> AssistantPreferenceSamples => Set<AssistantPreferenceSample>();
     public DbSet<MediaAgentSession> MediaAgentSessions => Set<MediaAgentSession>();
     public DbSet<MediaAgentTurn> MediaAgentTurns => Set<MediaAgentTurn>();
+    public DbSet<KaraokeTrack> KaraokeTracks => Set<KaraokeTrack>();
+    public DbSet<KaraokeSongFile> KaraokeSongFiles => Set<KaraokeSongFile>();
+    public DbSet<LiveStreamSession> LiveStreamSessions => Set<LiveStreamSession>();
 
     public DbSet<DataQuery> DataQueries => Set<DataQuery>();
     public DbSet<DataQueryTemplate> DataQueryTemplates => Set<DataQueryTemplate>();
@@ -79,6 +82,23 @@ public class ApplicationDbContext : DbContext
                   .WithMany(x => x.Turns)
                   .HasForeignKey(x => x.SessionId)
                   .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<KaraokeTrack>(entity =>
+        {
+            entity.ToTable("karaoke_tracks");
+            entity.HasIndex(x => x.Title);
+            entity.HasIndex(x => x.Artist);
+        });
+        modelBuilder.Entity<KaraokeSongFile>(entity =>
+        {
+            entity.ToTable("karaoke_song_files");
+            entity.HasIndex(x => new { x.OwnerUserId, x.IsPublic, x.CreatedAt });
+            entity.HasIndex(x => x.Title);
+        });
+        modelBuilder.Entity<LiveStreamSession>(entity =>
+        {
+            entity.ToTable("live_stream_sessions");
+            entity.HasIndex(x => new { x.OwnerUserId, x.IsLive, x.UpdatedAt });
         });
     }
 }

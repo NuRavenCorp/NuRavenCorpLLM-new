@@ -50,7 +50,9 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                 if (path.StartsWithSegments("/hubs/assistant")
                     || path.StartsWithSegments("/hubs/ai-data")
                     || path.StartsWithSegments("/hubs/agency")
-                    || path.StartsWithSegments("/hubs/media-agent"))
+                    || path.StartsWithSegments("/hubs/media-agent")
+                    || path.StartsWithSegments("/hubs/notifications")
+                    || path.StartsWithSegments("/hubs/media"))
                 {
                     var accessToken = context.Request.Query["access_token"];
                     if (!string.IsNullOrWhiteSpace(accessToken))
@@ -110,6 +112,28 @@ builder.Services.AddScoped<IAssistantPersonaService, AssistantPersonaService>();
 builder.Services.AddScoped<PromptBuilder>();
 builder.Services.Configure<FolderKnowledgeOptions>(builder.Configuration.GetSection("FolderKnowledge"));
 builder.Services.Configure<OpenAiOptions>(builder.Configuration.GetSection("OpenAI"));
+builder.Services.PostConfigure<OpenAiOptions>(opts =>
+{
+    var useOllama = builder.Configuration.GetValue<bool>("AI:UseOllama");
+    if (useOllama)
+    {
+        opts.BaseUrl = builder.Configuration["AI:OllamaBaseUrl"] ?? opts.BaseUrl;
+        opts.ChatModel = builder.Configuration["AI:OllamaModel"] ?? opts.ChatModel;
+        opts.EmbeddingModel = builder.Configuration["AI:OllamaEmbeddingModel"] ?? opts.EmbeddingModel;
+        opts.ApiKey = builder.Configuration["AI:OllamaApiKey"] ?? "local";
+        return;
+    }
+
+    opts.ChatModel = builder.Configuration["AI:OpenAIModel"] ?? opts.ChatModel;
+    if (!string.IsNullOrWhiteSpace(builder.Configuration["AI:OpenAIBaseUrl"]))
+    {
+        opts.BaseUrl = builder.Configuration["AI:OpenAIBaseUrl"]!;
+    }
+    if (!string.IsNullOrWhiteSpace(builder.Configuration["AI:OpenAIKey"]))
+    {
+        opts.ApiKey = builder.Configuration["AI:OpenAIKey"]!;
+    }
+});
 builder.Services.Configure<AssistantOptions>(builder.Configuration.GetSection("Assistant"));
 builder.Services.Configure<WebGroundingOptions>(builder.Configuration.GetSection("WebGrounding"));
 builder.Services.Configure<WhisperOptions>(builder.Configuration.GetSection("Whisper"));
@@ -184,6 +208,7 @@ builder.Services.AddScoped<IDataSourceAdapter, CollaborationDataSource>();
 builder.Services.AddScoped<IDataSourceAdapter, UsersDataSource>();
 builder.Services.AddScoped<IChatterLearningService, ChatterLearningService>();
 builder.Services.AddScoped<IFeedbackLearningService, FeedbackLearningService>();
+builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseRaven.WiseRavenTools>();
 
 // Media agent services
 builder.Services.AddSingleton<NuRavenCorpLLM.Application.Services.MediaAgent.IAgentToolRegistry,
@@ -192,6 +217,12 @@ builder.Services.AddSingleton<NuRavenCorpLLM.Application.Services.MediaAgent.IMe
     NuRavenCorpLLM.Application.Services.MediaAgent.MediaAgentService>();
 builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.MediaAgent.IAgentToolExecutor,
     NuRavenCorpLLM.Application.Services.MediaAgent.AgentToolExecutor>();
+builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseravenshareControl.IWiseravenshareInputLayer,
+    NuRavenCorpLLM.Application.Services.WiseravenshareControl.WiseravenshareInputLayer>();
+builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseravenshareControl.IWiseravenshareReasoningLayer,
+    NuRavenCorpLLM.Application.Services.WiseravenshareControl.WiseravenshareReasoningLayer>();
+builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseravenshareControl.IWiseravenshareExecutionLayer,
+    NuRavenCorpLLM.Application.Services.WiseravenshareControl.WiseravenshareExecutionLayer>();
 
 builder.Services.AddHostedService<AiDataSeedService>();
 builder.Services.AddHostedService<FolderKnowledgeIngestionService>();
@@ -287,6 +318,8 @@ app.MapHub<AssistantHub>("/hubs/assistant");
 app.MapHub<AiDataHub>("/hubs/ai-data");
 app.MapHub<AgencyHub>("/hubs/agency");
 app.MapHub<NuRavenCorpLLM.Hubs.MediaAgentHub>("/hubs/media-agent");
+app.MapHub<NuRavenCorpLLM.Hubs.NotificationHub>("/hubs/notifications");
+app.MapHub<NuRavenCorpLLM.Hubs.MediaHub>("/hubs/media");
 
 app.MapFallbackToFile("/index.html");
 
@@ -550,6 +583,53 @@ CREATE TABLE IF NOT EXISTS media_agent_turns (
 
 CREATE INDEX IF NOT EXISTS "IX_media_agent_turns_session_index"
     ON media_agent_turns ("SessionId", "TurnIndex");
+
+CREATE TABLE IF NOT EXISTS karaoke_tracks (
+    "Id"        uuid PRIMARY KEY,
+    "Title"     character varying(160)  NOT NULL DEFAULT '',
+    "Artist"    character varying(160)  NULL,
+    "TrackUrl"  character varying(2000) NULL,
+    "Source"    character varying(80)   NOT NULL DEFAULT 'karaoke_tracks',
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted" boolean NOT NULL DEFAULT false,
+    "DeletedAt" timestamp with time zone NULL
+);
+
+CREATE TABLE IF NOT EXISTS karaoke_song_files (
+    "Id"          uuid PRIMARY KEY,
+    "OwnerUserId" uuid NOT NULL,
+    "Title"       character varying(160)  NOT NULL DEFAULT '',
+    "Artist"      character varying(160)  NULL,
+    "FileUrl"     character varying(2000) NOT NULL DEFAULT '',
+    "IsPublic"    boolean NOT NULL DEFAULT false,
+    "CreatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"   boolean NOT NULL DEFAULT false,
+    "DeletedAt"   timestamp with time zone NULL
+);
+
+CREATE TABLE IF NOT EXISTS live_stream_sessions (
+    "Id"          uuid PRIMARY KEY,
+    "OwnerUserId" uuid NOT NULL,
+    "StreamTitle" character varying(160) NOT NULL DEFAULT '',
+    "Scene"       character varying(80)  NOT NULL DEFAULT 'default',
+    "IsLive"      boolean NOT NULL DEFAULT false,
+    "MicMuted"    boolean NOT NULL DEFAULT false,
+    "CreatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"   boolean NOT NULL DEFAULT false,
+    "DeletedAt"   timestamp with time zone NULL
+);
+
+CREATE INDEX IF NOT EXISTS "IX_karaoke_tracks_title" ON karaoke_tracks ("Title");
+CREATE INDEX IF NOT EXISTS "IX_karaoke_tracks_artist" ON karaoke_tracks ("Artist");
+CREATE INDEX IF NOT EXISTS "IX_karaoke_song_files_owner_public_created"
+    ON karaoke_song_files ("OwnerUserId", "IsPublic", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_karaoke_song_files_title"
+    ON karaoke_song_files ("Title");
+CREATE INDEX IF NOT EXISTS "IX_live_stream_sessions_owner_live_updated"
+    ON live_stream_sessions ("OwnerUserId", "IsLive", "UpdatedAt" DESC);
 """;
 
     db.Database.ExecuteSqlRaw(sql);
