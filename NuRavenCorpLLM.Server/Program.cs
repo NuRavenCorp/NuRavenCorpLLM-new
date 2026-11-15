@@ -160,7 +160,7 @@ builder.Services.AddSingleton<IDataSourceRegistryRepository, InMemoryDataSourceR
 builder.Services.AddSingleton<IDataQueryTemplateRepository, InMemoryDataQueryTemplateRepository>();
 
 builder.Services.AddHttpClient<OpenAiClient>();
-builder.Services.AddScoped<ILlmGateway>(sp => sp.GetRequiredService<OpenAiClient>());
+builder.Services.AddSingleton<ILlmGateway>(sp => sp.GetRequiredService<OpenAiClient>());
 builder.Services.AddScoped<IPgVectorStore, PgVectorStore>();
 builder.Services.AddScoped<IEmbeddingService, EmbeddingService>();
 builder.Services.AddSingleton<ITrainingCorpusMirrorService, TrainingCorpusMirrorService>();

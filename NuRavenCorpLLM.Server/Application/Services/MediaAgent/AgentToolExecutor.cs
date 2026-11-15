@@ -100,6 +100,17 @@ public class AgentToolExecutor : IAgentToolExecutor
     private Task<string> ExecuteKaraokeToolAsync(string sessionId, LlmToolCall call, CancellationToken ct)
         => call.Name switch
         {
+            // Preferred namespaced karaoke tools
+            "karaoke.adjust_tempo"       => PostToExtensionAsync("karaoke/tempo", sessionId, call.Arguments, ct),
+            "karaoke.adjust_lyric_scroll"=> PostToExtensionAsync("karaoke/lyric-speed", sessionId, call.Arguments, ct),
+            "karaoke.queue_song"         => PostToExtensionAsync("karaoke/queue", sessionId, call.Arguments, ct),
+            "karaoke.adjust_key"         => PostToExtensionAsync("karaoke/vocal-key", sessionId, call.Arguments, ct),
+            "karaoke.set_audio_effects"  => PostToExtensionAsync("karaoke/audio-effect", sessionId, call.Arguments, ct),
+            "karaoke.live_scoring"       => PostToExtensionAsync("karaoke/score", sessionId, call.Arguments, ct),
+            "karaoke.clear_queue"        => PostToExtensionAsync("karaoke/clear-queue", sessionId, call.Arguments, ct),
+            "karaoke.stop_session"       => PostToExtensionAsync("karaoke/stop-session", sessionId, call.Arguments, ct),
+
+            // Backward-compatible legacy aliases
             "adjust_backing_track_tempo" => PostToExtensionAsync("karaoke/tempo", sessionId, call.Arguments, ct),
             "adjust_lyric_scroll_speed"  => PostToExtensionAsync("karaoke/lyric-speed", sessionId, call.Arguments, ct),
             "queue_song"                 => PostToExtensionAsync("karaoke/queue", sessionId, call.Arguments, ct),

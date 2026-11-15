@@ -74,7 +74,7 @@ public class AgentToolRegistry : IAgentToolRegistry
 
     private static LlmTool[] KaraokeTools() =>
     [
-        Tool("adjust_backing_track_tempo",
+        Tool("karaoke.adjust_tempo",
             "Changes the BPM of the current backing track by a delta (positive = faster).",
             new { type = "object",
                   properties = new {
@@ -82,7 +82,7 @@ public class AgentToolRegistry : IAgentToolRegistry
                   },
                   required = new[] { "bpm_delta" } }),
 
-        Tool("adjust_lyric_scroll_speed",
+        Tool("karaoke.adjust_lyric_scroll",
             "Increases or decreases the lyric display scroll speed.",
             new { type = "object",
                   properties = new {
@@ -90,7 +90,7 @@ public class AgentToolRegistry : IAgentToolRegistry
                   },
                   required = new[] { "speed_factor" } }),
 
-        Tool("queue_song",
+        Tool("karaoke.queue_song",
             "Adds a song to the karaoke queue by title and optional singer name.",
             new { type = "object",
                   properties = new {
@@ -100,7 +100,7 @@ public class AgentToolRegistry : IAgentToolRegistry
                   },
                   required = new[] { "title" } }),
 
-        Tool("change_vocal_key",
+        Tool("karaoke.adjust_key",
             "Transposes the vocal key of the current or next track.",
             new { type = "object",
                   properties = new {
@@ -108,7 +108,7 @@ public class AgentToolRegistry : IAgentToolRegistry
                   },
                   required = new[] { "semitones" } }),
 
-        Tool("set_audio_effect",
+        Tool("karaoke.set_audio_effects",
             "Adjusts echo, reverb, or other vocal effects in real time.",
             new { type = "object",
                   properties = new {
@@ -117,7 +117,7 @@ public class AgentToolRegistry : IAgentToolRegistry
                   },
                   required = new[] { "effect", "intensity" } }),
 
-        Tool("post_score_announcement",
+        Tool("karaoke.live_scoring",
             "Posts a live score or hype message for the current singer.",
             new { type = "object",
                   properties = new {
@@ -126,6 +126,22 @@ public class AgentToolRegistry : IAgentToolRegistry
                       message     = new { type = "string", description = "Optional hype message" }
                   },
                   required = new[] { "singer_name", "score" } }),
+
+        Tool("karaoke.clear_queue",
+            "Clears the active karaoke queue.",
+            new { type = "object",
+                  properties = new {
+                      reason = new { type = "string", description = "Optional reason for queue clear." }
+                  },
+                  required = Array.Empty<string>() }),
+
+        Tool("karaoke.stop_session",
+            "Stops the current karaoke session.",
+            new { type = "object",
+                  properties = new {
+                      reason = new { type = "string", description = "Optional session stop reason." }
+                  },
+                  required = Array.Empty<string>() }),
     ];
 
     private static LlmTool[] GoLiveTools() =>

@@ -37,6 +37,7 @@ public interface IMediaAgentService
     Task<MediaAgentSessionCache> StartSessionAsync(MediaPlatform platform, Guid userId,
         string? externalRef = null, string extensionKey = "wiseravenshare", CancellationToken ct = default);
     Task<AgentTurnResult> RunTurnAsync(string sessionId, string userInput, CancellationToken ct = default);
+    Task<bool> AddSessionDirectiveAsync(string sessionId, string directive, CancellationToken ct = default);
     MediaAgentSessionCache? GetSession(string sessionId);
     Task EndSessionAsync(string sessionId, CancellationToken ct = default);
 }
@@ -235,6 +236,55 @@ public class MediaAgentService : IMediaAgentService
         };
     }
 
+    public async Task<bool> AddSessionDirectiveAsync(string sessionId, string directive, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(directive))
+        {
+            return false;
+        }
+
+        MediaAgentSessionCache? cache;
+        lock (_lock) { _cache.TryGetValue(sessionId, out cache); }
+        if (cache is null)
+        {
+            return false;
+        }
+
+        var trimmed = directive.Trim();
+        if (cache.History.Any(m => m.Role == "system" && string.Equals(m.Content, trimmed, StringComparison.Ordinal)))
+        {
+            return true;
+        }
+
+        cache.History.Add(new LlmMessage("system", trimmed));
+        if (cache.History.Count > MaxHistoryMessages)
+        {
+            var trimmedHistory = cache.History.Skip(cache.History.Count - MaxHistoryMessages).ToList();
+            cache.History.Clear();
+            cache.History.AddRange(trimmedHistory);
+        }
+
+        try
+        {
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            var row = await db.MediaAgentSessions.FirstOrDefaultAsync(x => x.SessionRef == sessionId, ct);
+            if (row is not null)
+            {
+                row.HistoryJson = JsonSerializer.Serialize(
+                    cache.History.Select(m => new LlmMessageDto(m.Role, m.Content)));
+                row.UpdatedAt = DateTime.UtcNow;
+                await db.SaveChangesAsync(ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed persisting session directive for {SessionId}", sessionId);
+        }
+
+        return true;
+    }
+
     private async Task PersistTurnAsync(
         string sessionId, MediaAgentSessionCache cache,
         string userInput, string? assistantText,
@@ -297,7 +347,7 @@ public class MediaAgentService : IMediaAgentService
     private static string BuildSystemPrompt(MediaPlatform platform) => platform switch
     {
         MediaPlatform.Podcast => "You are an AI production agent for a live podcast. Assist the host by monitoring conversation, fact-checking claims, managing chapters, and acting as co-host. Use tools to take platform actions. Be concise. Creator: Arnold Spence (NuRavenCorpLLM).",
-        MediaPlatform.Karaoke => "You are an AI karaoke host agent. Monitor singer performance, manage the song queue, adjust audio settings on request, and deliver engaging commentary. Keep responses short and energetic. Creator: Arnold Spence (NuRavenCorpLLM).",
+        MediaPlatform.Karaoke => "You are an AI karaoke host agent for Wiseravenshare Karaoke. Prefer tool calls over free-text for any state-changing action. Turn format: intent -> selected_tool -> args -> result -> user-facing update. Use the smallest safe tool, validate arguments against schema, retry once on transient failure, and do not chain risky actions without confirmation. Keep responses short and energetic. Creator: Arnold Spence (NuRavenCorpLLM).",
         MediaPlatform.GoLive  => "You are a live stream moderation and production agent. Monitor video feed, host speech, and chat. Trigger overlays, switch cameras, enforce content policy, and summarize audience engagement. Act fast. Creator: Arnold Spence (NuRavenCorpLLM).",
         _ => "You are an AI media agent. Use available tools to assist the host."
     };
@@ -309,4 +359,3 @@ public class MediaAgentService : IMediaAgentService
 
     private sealed record LlmMessageDto(string Role, string Content);
 }
-

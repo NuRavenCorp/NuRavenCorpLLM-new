@@ -151,6 +151,108 @@ public class MediaAgentController : ControllerBase
         }));
     }
 
+    // POST /api/media-agent/sessions/{sessionId}/bootstrap/wiseravenshare-karaoke
+    [HttpPost("sessions/{sessionId}/bootstrap/wiseravenshare-karaoke")]
+    public async Task<IActionResult> BootstrapWiseravenshareKaraoke(
+        string sessionId,
+        [FromServices] IAgentToolRegistry registry,
+        CancellationToken ct)
+    {
+        var session = _agent.GetSession(sessionId);
+        if (session is null) return NotFound(new { message = "Session not found." });
+
+        var requestingUserId = User.GetUserId();
+        if (session.UserId != requestingUserId && !User.IsInRole("Admin"))
+        {
+            return Forbid();
+        }
+
+        if (session.Platform != MediaPlatform.Karaoke)
+        {
+            return BadRequest(new { message = "This bootstrap endpoint only applies to Karaoke sessions." });
+        }
+
+        var bootstrap = BuildWiseravenshareKaraokeBootstrap();
+        var directiveApplied = await _agent.AddSessionDirectiveAsync(sessionId, bootstrap.Message, ct);
+        if (!directiveApplied)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                new { message = "Failed to apply bootstrap directive to the session." });
+        }
+
+        var toolCatalog = registry.GetTools(MediaPlatform.Karaoke).Select(t => t.Name).ToArray();
+        return Ok(new
+        {
+            sessionId,
+            platform = session.Platform.ToString(),
+            bootstrap,
+            kickoffEvent = new
+            {
+                input = "Load your Karaoke tool catalog, acknowledge each available tool by name, and confirm you will use tool calls for all state-changing actions."
+            },
+            testCommand = new
+            {
+                input = "Queue 'Bohemian Rhapsody', set key down by 1 semitone, increase lyric scroll speed by 8%, and report execution results."
+            },
+            tools = toolCatalog
+        });
+    }
+
+    private static WiseravenshareKaraokeBootstrapDto BuildWiseravenshareKaraokeBootstrap()
+        => new(
+            Type: "system.bootstrap",
+            Platform: "Karaoke",
+            Message: "You are NuravenCorpLLM operating Wiseravenshare Karaoke. Tool use is enabled. For any request that changes state, call a registered Karaoke tool instead of describing steps. If no suitable tool exists, say so explicitly.",
+            Policy: new(
+                Mode: "assist_then_execute",
+                RequiresToolForStateChange: true,
+                ConfirmBeforeHighImpact: true,
+                MaxToolCallsPerTurn: 5,
+                Retry: new(TransientFailures: 1),
+                ArgumentValidation: "strict_schema",
+                Safety: new(DenyUnknownTools: true, DenyOutOfSchemaArgs: true, DenySilentFailures: true)
+            ),
+            ExecutionStyle: new(
+                Order: new[] { "intent", "tool_selection", "arguments", "execution", "result", "next_state" },
+                ResponseContract: "concise"
+            ),
+            ToolBehavior: new(
+                LowRiskAutoExecute: new[]
+                {
+                    "karaoke.queue_song",
+                    "karaoke.adjust_lyric_scroll",
+                    "karaoke.set_audio_effects",
+                    "karaoke.adjust_tempo",
+                    "karaoke.adjust_key"
+                },
+                HighImpactRequireConfirmation: new[]
+                {
+                    "karaoke.live_scoring",
+                    "karaoke.clear_queue",
+                    "karaoke.stop_session"
+                }
+            )
+        );
+
     public sealed record StartSessionDto(string Platform, string? ExternalRef, string? ExtensionKey);
     public sealed record AgentEventDto(string Input);
+    public sealed record WiseravenshareKaraokeBootstrapDto(
+        string Type,
+        string Platform,
+        string Message,
+        BootstrapPolicyDto Policy,
+        BootstrapExecutionStyleDto ExecutionStyle,
+        BootstrapToolBehaviorDto ToolBehavior);
+    public sealed record BootstrapPolicyDto(
+        string Mode,
+        bool RequiresToolForStateChange,
+        bool ConfirmBeforeHighImpact,
+        int MaxToolCallsPerTurn,
+        BootstrapRetryDto Retry,
+        string ArgumentValidation,
+        BootstrapSafetyDto Safety);
+    public sealed record BootstrapRetryDto(int TransientFailures);
+    public sealed record BootstrapSafetyDto(bool DenyUnknownTools, bool DenyOutOfSchemaArgs, bool DenySilentFailures);
+    public sealed record BootstrapExecutionStyleDto(string[] Order, string ResponseContract);
+    public sealed record BootstrapToolBehaviorDto(string[] LowRiskAutoExecute, string[] HighImpactRequireConfirmation);
 }
