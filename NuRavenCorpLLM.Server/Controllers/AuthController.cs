@@ -109,7 +109,8 @@ public class AuthController : ControllerBase
 
     /// <summary>
     /// Issues a short-lived NuRaven JWT for a cross-app caller (e.g. Voter Alliance, WiseRavenShare).
-    /// Caller must supply a valid X-NR-App-Key header matching CrossApp:ApiKey in configuration.
+    /// Caller must supply a valid X-NR-App-Key header matching configured cross-app key
+    /// (WISERAVENSHARE_APP_KEY, NuRavenCorpLlm:CrossAppKey, or CrossApp:ApiKey).
     /// The returned token is scoped to a deterministic user ID derived from the source app + caller's
     /// own user ID so each external user gets a consistent, isolated conversation namespace.
     /// </summary>
@@ -121,7 +122,11 @@ public class AuthController : ControllerBase
         [FromHeader(Name = "X-Source-User-Id")] string? sourceUserId,
         [FromServices] IConfiguration configuration)
     {
-        var configuredKey = configuration["CrossApp:ApiKey"]?.Trim();
+        var configuredKey = (
+            configuration["WISERAVENSHARE_APP_KEY"]
+            ?? configuration["NuRavenCorpLlm:CrossAppKey"]
+            ?? configuration["CrossApp:ApiKey"]
+        )?.Trim();
         if (string.IsNullOrWhiteSpace(configuredKey))
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable,

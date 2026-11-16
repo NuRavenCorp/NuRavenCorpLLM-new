@@ -204,14 +204,16 @@ public class MediaAgentService : IMediaAgentService
                 break;
             }
 
-            var toolCallLines = new List<string>();
+            cache.History.Add(new LlmMessage("assistant", response.Content, response.ToolCalls));
             foreach (var call in response.ToolCalls)
             {
                 var result = await _toolExecutor.ExecuteAsync(sessionId, cache.Platform, call, ct);
                 toolResults.Add(result);
-                toolCallLines.Add($"Tool {call.Name}: {result.ResultJson ?? result.ErrorMessage}");
+                var toolOutput = result.Success
+                    ? (result.ResultJson ?? "{\"ok\": true}")
+                    : JsonSerializer.Serialize(new { ok = false, error = result.ErrorMessage ?? "Tool failed." });
+                cache.History.Add(new LlmMessage("tool", toolOutput, ToolCallId: call.Id));
             }
-            cache.History.Add(new LlmMessage("tool", string.Join("\n", toolCallLines)));
         }
         sw.Stop();
 

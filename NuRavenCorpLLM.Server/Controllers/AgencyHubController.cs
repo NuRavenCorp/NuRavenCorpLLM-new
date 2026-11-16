@@ -83,7 +83,7 @@ public class AgencyHubController : ControllerBase
         entity.IsEnabled = dto.IsEnabled;
         entity.BaseUrl = NormalizeUrl(dto.BaseUrl);
         entity.RouterPath = string.IsNullOrWhiteSpace(dto.RouterPath) ? "/agent/router/execute" : dto.RouterPath.Trim();
-        entity.SchemaPath = string.IsNullOrWhiteSpace(dto.SchemaPath) ? "/agent/router/schemas" : dto.SchemaPath.Trim();
+        entity.SchemaPath = string.IsNullOrWhiteSpace(dto.SchemaPath) ? "/agent/tools/schema" : dto.SchemaPath.Trim();
         entity.MetadataJson = string.IsNullOrWhiteSpace(dto.MetadataJson) ? null : dto.MetadataJson.Trim();
         entity.UpdatedAt = DateTime.UtcNow;
 
@@ -252,7 +252,7 @@ public class AgencyHubController : ControllerBase
                 DisplayName = "Wiseravenshare",
                 BaseUrl = configuredUrl,
                 RouterPath = "/agent/router/execute",
-                SchemaPath = "/agent/router/schemas",
+                SchemaPath = "/agent/tools/schema",
                 IsEnabled = true,
                 IsAgencyExtension = true
             });

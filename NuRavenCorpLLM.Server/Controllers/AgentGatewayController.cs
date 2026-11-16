@@ -74,6 +74,10 @@ public sealed class AgentGatewayController : ControllerBase
         });
     }
 
+    [HttpGet("/agent/tools/schema")]
+    [Produces("application/json")]
+    public IActionResult GetToolsSchema() => GetSchemas();
+
     [HttpPost("execute")]
     [Produces("application/json")]
     public IActionResult Execute([FromBody] RouterExecuteRequest? request)
@@ -100,7 +104,7 @@ public sealed class AgentGatewayController : ControllerBase
             {
                 ok = false,
                 message = $"Unknown tool '{request.Tool}'.",
-                hint = "Call GET /agent/router/schemas to discover supported tools."
+                hint = "Call GET /agent/tools/schema to discover supported tools."
             });
         }
 
@@ -212,7 +216,11 @@ public sealed class AgentGatewayController : ControllerBase
 
     private IActionResult? ValidateCrossAppKey()
     {
-        var configured = _configuration["CrossApp:ApiKey"]?.Trim();
+        var configured = (
+            _configuration["WISERAVENSHARE_APP_KEY"]
+            ?? _configuration["NuRavenCorpLlm:CrossAppKey"]
+            ?? _configuration["CrossApp:ApiKey"]
+        )?.Trim();
         if (string.IsNullOrWhiteSpace(configured))
         {
             return null;

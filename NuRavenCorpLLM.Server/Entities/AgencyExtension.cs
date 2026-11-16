@@ -17,7 +17,7 @@ public class AgencyExtension : BaseEntity
     public string RouterPath { get; set; } = "/agent/router/execute";
 
     [MaxLength(200)]
-    public string SchemaPath { get; set; } = "/agent/router/schemas";
+    public string SchemaPath { get; set; } = "/agent/tools/schema";
 
     [MaxLength(4000)]
     public string? MetadataJson { get; set; }

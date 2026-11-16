@@ -141,10 +141,8 @@ public class AgentToolExecutor : IAgentToolExecutor
     private async Task<string> PostToExtensionAsync(
         string path, string sessionId, JsonDocument args, CancellationToken ct)
     {
-        var baseUrl = _configuration["AgencyExtensions:Wiseravenshare:BaseUrl"]
-                      ?? "https://wiseravenshare.com";
-        var routerPath = _configuration["AgencyExtensions:Wiseravenshare:RouterPath"]
-                         ?? "/agent/router/execute";
+        var baseUrl = ResolveBaseUrl();
+        var routerPath = ResolveRouterPath();
 
         var url = $"{baseUrl.TrimEnd('/')}{routerPath}";
 
@@ -159,7 +157,7 @@ public class AgentToolExecutor : IAgentToolExecutor
         var json = JsonSerializer.Serialize(payload);
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
 
-        var crossAppKey = _configuration["CrossApp:ApiKey"] ?? string.Empty;
+        var crossAppKey = ResolveCrossAppKey();
         using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
         if (!string.IsNullOrWhiteSpace(crossAppKey))
         {
@@ -196,4 +194,20 @@ public class AgentToolExecutor : IAgentToolExecutor
 
     private static string UnknownTool(string name)
         => JsonSerializer.Serialize(new { ok = false, error = $"Unknown tool: {name}" });
+
+    private string ResolveBaseUrl()
+        => _configuration["WISERAVENSHARE_BASE_URL"]
+           ?? _configuration["AgencyExtensions:Wiseravenshare:BaseUrl"]
+           ?? "https://wiseravenshare.com";
+
+    private string ResolveRouterPath()
+        => _configuration["WISERAVENSHARE_ROUTER_PATH"]
+           ?? _configuration["AgencyExtensions:Wiseravenshare:RouterPath"]
+           ?? "/agent/router/execute";
+
+    private string ResolveCrossAppKey()
+        => _configuration["WISERAVENSHARE_APP_KEY"]
+           ?? _configuration["NuRavenCorpLlm:CrossAppKey"]
+           ?? _configuration["CrossApp:ApiKey"]
+           ?? string.Empty;
 }

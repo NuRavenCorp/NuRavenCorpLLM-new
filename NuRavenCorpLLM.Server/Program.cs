@@ -112,12 +112,51 @@ builder.Services.AddScoped<IAssistantPersonaService, AssistantPersonaService>();
 builder.Services.AddScoped<PromptBuilder>();
 builder.Services.Configure<FolderKnowledgeOptions>(builder.Configuration.GetSection("FolderKnowledge"));
 builder.Services.Configure<OpenAiOptions>(builder.Configuration.GetSection("OpenAI"));
+static bool IsOllamaAvailable(string? ollamaBaseUrl, int timeoutSeconds = 2)
+{
+    if (string.IsNullOrWhiteSpace(ollamaBaseUrl))
+    {
+        return false;
+    }
+
+    try
+    {
+        var baseUri = new Uri(ollamaBaseUrl, UriKind.Absolute);
+        var healthUri = new Uri(baseUri, "../api/tags");
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 10)) };
+        var response = http.GetAsync(healthUri).GetAwaiter().GetResult();
+        return response.IsSuccessStatusCode;
+    }
+    catch
+    {
+        return false;
+    }
+}
+
 builder.Services.PostConfigure<OpenAiOptions>(opts =>
 {
     var useOllama = builder.Configuration.GetValue<bool>("AI:UseOllama");
     if (useOllama)
     {
-        opts.BaseUrl = builder.Configuration["AI:OllamaBaseUrl"] ?? opts.BaseUrl;
+        var ollamaBaseUrl = builder.Configuration["AI:OllamaBaseUrl"] ?? opts.BaseUrl;
+        var openAiBaseUrl = builder.Configuration["AI:OpenAIBaseUrl"];
+        var openAiModel = builder.Configuration["AI:OpenAIModel"];
+        var openAiKey = builder.Configuration["AI:OpenAIKey"];
+        var hasOpenAiFallback = !string.IsNullOrWhiteSpace(openAiKey);
+        var ollamaUp = IsOllamaAvailable(ollamaBaseUrl);
+
+        if (!ollamaUp && hasOpenAiFallback)
+        {
+            opts.ChatModel = openAiModel ?? opts.ChatModel;
+            if (!string.IsNullOrWhiteSpace(openAiBaseUrl))
+            {
+                opts.BaseUrl = openAiBaseUrl!;
+            }
+            opts.ApiKey = openAiKey!;
+            return;
+        }
+
+        opts.BaseUrl = ollamaBaseUrl;
         opts.ChatModel = builder.Configuration["AI:OllamaModel"] ?? opts.ChatModel;
         opts.EmbeddingModel = builder.Configuration["AI:OllamaEmbeddingModel"] ?? opts.EmbeddingModel;
         opts.ApiKey = builder.Configuration["AI:OllamaApiKey"] ?? "local";
@@ -475,7 +514,7 @@ CREATE TABLE IF NOT EXISTS agency_extensions (
     "DisplayName" character varying(120) NOT NULL DEFAULT '',
     "BaseUrl" character varying(2000) NULL,
     "RouterPath" character varying(200) NOT NULL DEFAULT '/agent/router/execute',
-    "SchemaPath" character varying(200) NOT NULL DEFAULT '/agent/router/schemas',
+    "SchemaPath" character varying(200) NOT NULL DEFAULT '/agent/tools/schema',
     "MetadataJson" character varying(4000) NULL,
     "IsEnabled" boolean NOT NULL DEFAULT true,
     "IsAgencyExtension" boolean NOT NULL DEFAULT true,
@@ -664,7 +703,7 @@ CREATE INDEX IF NOT EXISTS "IX_live_stream_sessions_owner_live_updated"
             DisplayName = "Wiseravenshare",
             BaseUrl = "https://wiseravenshare.com",
             RouterPath = "/agent/router/execute",
-            SchemaPath = "/agent/router/schemas",
+            SchemaPath = "/agent/tools/schema",
             IsEnabled = true,
             IsAgencyExtension = true,
             MetadataJson = """{"description":"Primary Wiseravenshare agency extension","platforms":["podcast","karaoke","golive"]}"""

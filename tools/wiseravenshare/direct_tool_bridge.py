@@ -10,8 +10,11 @@ from uuid import uuid4
 
 
 def _config() -> tuple[str, str, str]:
-    base_url = os.getenv("WISERAVENSHARE_ROUTER_BASE_URL", "http://127.0.0.1:5099").rstrip("/")
-    schema_path = os.getenv("WISERAVENSHARE_SCHEMA_PATH", "/agent/router/schemas")
+    base_url = os.getenv(
+        "WISERAVENSHARE_BASE_URL",
+        os.getenv("WISERAVENSHARE_ROUTER_BASE_URL", "http://127.0.0.1:5099"),
+    ).rstrip("/")
+    schema_path = os.getenv("WISERAVENSHARE_SCHEMA_PATH", "/agent/tools/schema")
     return base_url, schema_path, os.getenv("WISERAVENSHARE_ROUTER_PATH", "/agent/router/execute")
 
 
@@ -74,7 +77,7 @@ def parse_args() -> argparse.Namespace:
     )
 
     sub = p.add_subparsers(dest="command", required=True)
-    sub.add_parser("schemas", help="Fetch tool schemas from /agent/router/schemas.")
+    sub.add_parser("schemas", help="Fetch tool schemas from /agent/tools/schema.")
 
     call = sub.add_parser("call", help="Execute a tool call through /agent/router/execute.")
     call.add_argument("--tool", required=True, help="Tool route, e.g. karaoke/tempo.")

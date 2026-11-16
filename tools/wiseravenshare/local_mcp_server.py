@@ -137,9 +137,12 @@ TOOL_SPECS: dict[str, ToolSpec] = {
 
 
 def _config() -> tuple[str, str, str | None]:
-    base = os.getenv("WISERAVENSHARE_ROUTER_BASE_URL", "http://127.0.0.1:5099").rstrip("/")
+    base = os.getenv(
+        "WISERAVENSHARE_BASE_URL",
+        os.getenv("WISERAVENSHARE_ROUTER_BASE_URL", "http://127.0.0.1:5099"),
+    ).rstrip("/")
     router = os.getenv("WISERAVENSHARE_ROUTER_PATH", "/agent/router/execute")
-    key = os.getenv("WISERAVENSHARE_APP_KEY")
+    key = os.getenv("WISERAVENSHARE_APP_KEY") or os.getenv("NuRavenCorpLlm__CrossAppKey")
     return base, router, key
 
 
