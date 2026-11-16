@@ -231,6 +231,13 @@ builder.Services.AddSingleton<ILlmGateway>(sp => sp.GetRequiredService<OpenAiCli
 builder.Services.AddScoped<IPgVectorStore, PgVectorStore>();
 builder.Services.AddScoped<IEmbeddingService, EmbeddingService>();
 builder.Services.AddSingleton<ITrainingCorpusMirrorService, TrainingCorpusMirrorService>();
+
+// ── Native LLM router + cross-site chain coordinator ─────────────────────────
+// NativeLlmRouterService wraps the existing ILlmGateway today.
+// When LLamaSharp is confirmed .NET 10-compatible (see DISCUSSION notes),
+// it will swap to native GGUF inference via the cached GBNF grammar.
+builder.Services.AddSingleton<NuRavenCorpLLM.Application.Services.AI.NativeLlmRouterService>();
+builder.Services.AddSingleton<NuRavenCorpLLM.Application.Services.AI.AiChainCoordinator>();
 builder.Services.AddScoped<IAssistantKnowledgeRepository, AssistantKnowledgeRepository>();
 builder.Services.AddScoped<IAssistantConversationRepository, AssistantConversationRepository>();
 builder.Services.AddScoped<IAssistantMessageRepository, AssistantMessageRepository>();
@@ -362,6 +369,7 @@ app.MapHub<AgencyHub>("/hubs/agency");
 app.MapHub<NuRavenCorpLLM.Hubs.MediaAgentHub>("/hubs/media-agent");
 app.MapHub<NuRavenCorpLLM.Hubs.NotificationHub>("/hubs/notifications");
 app.MapHub<NuRavenCorpLLM.Hubs.MediaHub>("/hubs/media");
+app.MapHub<NuRavenCorpLLM.Hubs.AiControlHub>("/hubs/ai-control");
 
 app.MapFallbackToFile("/index.html");
 
