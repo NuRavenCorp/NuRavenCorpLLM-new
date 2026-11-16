@@ -198,6 +198,68 @@ public class AgentToolRegistry : IAgentToolRegistry
                       max_items = new { type = "integer", description = "Max topic clusters (default 3)" }
                   },
                   required = Array.Empty<string>() }),
+
+        Tool("stream.create_container_page",
+            "Creates or updates a WiseRavenStream container page for grouped content.",
+            new { type = "object",
+                  properties = new {
+                      title = new { type = "string", description = "Container title" },
+                      slug  = new { type = "string", description = "Friendly page slug (optional)" },
+                      description = new { type = "string", description = "Container description (optional)" }
+                  },
+                  required = new[] { "title" } }),
+
+        Tool("stream.publish_wiseravenshare_video",
+            "Publishes WiseRavenShare media into WiseRavenStream via the contract backend.",
+            new { type = "object",
+                  properties = new {
+                      title = new { type = "string", description = "Video title" },
+                      asset_url = new { type = "string", description = "URL to the media asset" },
+                      transfer_id = new { type = "string", description = "WiseRavenShare transfer id (optional)" },
+                      channel_id = new { type = "string", description = "Target WiseRavenStream channel id (optional)" },
+                      tags = new { type = "array", items = new { type = "string" } }
+                  },
+                  required = new[] { "title", "asset_url" } }),
+
+        Tool("stream.move_wiseravenshare_content",
+            "Moves existing WiseRavenShare-origin content to another WiseRavenStream channel.",
+            new { type = "object",
+                  properties = new {
+                      content_id = new { type = "string", description = "Content id in stream system" },
+                      from_channel_id = new { type = "string", description = "Current channel id" },
+                      to_channel_id = new { type = "string", description = "Destination channel id" }
+                  },
+                  required = new[] { "content_id", "to_channel_id" } }),
+
+        Tool("stream.create_container_page",
+            "Creates or updates a container/page in Wiseravenstream for publishing media.",
+            new { type = "object",
+                  properties = new {
+                      container_slug = new { type = "string", description = "Container/page slug identifier." },
+                      title = new { type = "string", description = "Display title." },
+                      description = new { type = "string", description = "Optional page description." }
+                  },
+                  required = new[] { "container_slug", "title" } }),
+
+        Tool("stream.publish_wiseravenshare_video",
+            "Publishes a WiseRavenshare video/post into a Wiseravenstream container/page.",
+            new { type = "object",
+                  properties = new {
+                      source_post_id = new { type = "string", description = "WiseRavenshare post/video id." },
+                      target_container_slug = new { type = "string", description = "Destination container/page slug." },
+                      placement = new { type = "string", description = "Optional placement hint, e.g. 'featured'." }
+                  },
+                  required = new[] { "source_post_id", "target_container_slug" } }),
+
+        Tool("stream.move_wiseravenshare_content",
+            "Moves already published cross-app content between Wiseravenstream containers/pages.",
+            new { type = "object",
+                  properties = new {
+                      content_id = new { type = "string", description = "Published stream content id." },
+                      from_container_slug = new { type = "string", description = "Source container/page slug." },
+                      to_container_slug = new { type = "string", description = "Target container/page slug." }
+                  },
+                  required = new[] { "content_id", "to_container_slug" } }),
     ];
 
     private static LlmTool Tool(string name, string description, object parameters)

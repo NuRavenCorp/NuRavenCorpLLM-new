@@ -225,6 +225,7 @@ builder.Services.AddSingleton<IDataQueryTemplateRepository, InMemoryDataQueryTem
 // Read-only access to the WiseRavenShare PostgreSQL database.
 // Falls back gracefully when the connection string is not configured.
 builder.Services.AddSingleton<IWiseRavenShareDb, WiseRavenShareDb>();
+builder.Services.AddSingleton<IWiseRavenStreamDb, WiseRavenStreamDb>();
 
 builder.Services.AddHttpClient<OpenAiClient>();
 builder.Services.AddSingleton<ILlmGateway>(sp => sp.GetRequiredService<OpenAiClient>());
@@ -266,6 +267,8 @@ builder.Services.AddSingleton<NuRavenCorpLLM.Application.Services.MediaAgent.IMe
     NuRavenCorpLLM.Application.Services.MediaAgent.MediaAgentService>();
 builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.MediaAgent.IAgentToolExecutor,
     NuRavenCorpLLM.Application.Services.MediaAgent.AgentToolExecutor>();
+builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.Contracts.IShareStreamContractService,
+    NuRavenCorpLLM.Application.Services.Contracts.ShareStreamContractService>();
 builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseravenshareControl.IWiseravenshareInputLayer,
     NuRavenCorpLLM.Application.Services.WiseravenshareControl.WiseravenshareInputLayer>();
 builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseravenshareControl.IWiseravenshareReasoningLayer,
@@ -721,23 +724,43 @@ CREATE INDEX IF NOT EXISTS "IX_live_stream_sessions_owner_live_updated"
         });
     }
 
+    if (!db.AgencyExtensions.Any(x => x.Key == "wiseravenstream"))
+    {
+        db.AgencyExtensions.Add(new AgencyExtension
+        {
+            Key = "wiseravenstream",
+            DisplayName = "Wiseravenstream",
+            BaseUrl = "https://wiseravenstream.com",
+            RouterPath = "/agent/router/execute",
+            SchemaPath = "/agent/router/schemas",
+            IsEnabled = true,
+            IsAgencyExtension = true,
+            MetadataJson = """{"description":"Primary Wiseravenstream streaming extension","platforms":["golive","library","pages"]}"""
+        });
+    }
+
     // Platform-specific extension registrations so each platform is independently addressable
     var platformExtensions = new[]
     {
         ("wiseravenshare-podcast", "Wiseravenshare Podcast", "/agent/podcast/execute",  "/agent/podcast/schemas",  """{"platform":"podcast","capabilities":["chapter_markers","research_notes","clip_highlights","co_host","audience_qa"]}"""),
         ("wiseravenshare-karaoke", "Wiseravenshare Karaoke", "/agent/karaoke/execute",  "/agent/karaoke/schemas",  """{"platform":"karaoke","capabilities":["tempo","lyric_speed","queue","vocal_key","audio_effects","scoring"]}"""),
         ("wiseravenshare-golive",  "Wiseravenshare Go Live", "/agent/golive/execute",   "/agent/golive/schemas",   """{"platform":"golive","capabilities":["overlays","camera","mute","blur","chat_moderation","audience_summary"]}"""),
+        ("wiseravenstream-golive", "Wiseravenstream Go Live", "/agent/router/execute",   "/agent/router/schemas",   """{"platform":"golive","capabilities":["overlay","camera","mute","containers","publish","move_content"]}"""),
     };
 
     foreach (var (key, name, routerPath, schemaPath, meta) in platformExtensions)
     {
         if (!db.AgencyExtensions.Any(x => x.Key == key))
         {
+            var baseUrl = key.StartsWith("wiseravenstream", StringComparison.Ordinal)
+                ? "https://wiseravenstream.com"
+                : "https://wiseravenshare.com";
+
             db.AgencyExtensions.Add(new AgencyExtension
             {
                 Key = key,
                 DisplayName = name,
-                BaseUrl = "https://wiseravenshare.com",
+                BaseUrl = baseUrl,
                 RouterPath = routerPath,
                 SchemaPath = schemaPath,
                 IsEnabled = true,
@@ -753,6 +776,9 @@ CREATE INDEX IF NOT EXISTS "IX_live_stream_sessions_owner_live_updated"
         ("integration.wiseravenshare.name",    "Wiseravenshare",             "Display name of the primary Wiseravenshare extension."),
         ("integration.wiseravenshare.base_url", "https://wiseravenshare.com", "Base URL for Wiseravenshare API calls."),
         ("integration.wiseravenshare.platforms","podcast,karaoke,golive",     "Comma-separated media platforms enabled on Wiseravenshare."),
+        ("integration.wiseravenstream.name",    "Wiseravenstream",             "Display name of the primary Wiseravenstream extension."),
+        ("integration.wiseravenstream.base_url","https://wiseravenstream.com", "Base URL for Wiseravenstream API calls."),
+        ("integration.wiseravenstream.platforms","golive,library,pages",       "Comma-separated media platforms enabled on Wiseravenstream."),
         ("agent.max_tools_per_turn",            "5",                          "Maximum tool calls the media agent may make in one turn."),
         ("agent.max_history_messages",          "24",                         "Sliding context window size for media agent sessions."),
     };

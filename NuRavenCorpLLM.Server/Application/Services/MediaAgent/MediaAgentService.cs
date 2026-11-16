@@ -207,7 +207,8 @@ public class MediaAgentService : IMediaAgentService
             cache.History.Add(new LlmMessage("assistant", response.Content, response.ToolCalls));
             foreach (var call in response.ToolCalls)
             {
-                var result = await _toolExecutor.ExecuteAsync(sessionId, cache.Platform, call, ct);
+                var result = await _toolExecutor.ExecuteAsync(
+                    sessionId, cache.Platform, cache.ExtensionKey, call, ct);
                 toolResults.Add(result);
                 var toolOutput = result.Success
                     ? (result.ResultJson ?? "{\"ok\": true}")
