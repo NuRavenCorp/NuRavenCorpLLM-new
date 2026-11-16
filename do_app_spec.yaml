@@ -71,6 +71,24 @@ services:
     scope: RUN_TIME
     type: SECRET
     value: ${NURAVENCORPLLM_CROSS_APP_KEY}
+  - key: ShareStreamContract__WiseRavenShareBaseUrl
+    scope: RUN_TIME
+    value: ${WISERAVENSHARE_BASE_URL}
+  - key: ShareStreamContract__WiseRavenStreamBaseUrl
+    scope: RUN_TIME
+    value: ${WISERAVENSTREAM_BASE_URL}
+  - key: ShareStreamContract__WiseRavenStreamServiceKey
+    scope: RUN_TIME
+    type: SECRET
+    value: ${WISERAVENSTREAM_SERVICE_KEY}
+  - key: ShareStreamContract__WiseRavenStreamServiceSecret
+    scope: RUN_TIME
+    type: SECRET
+    value: ${WISERAVENSTREAM_SERVICE_SECRET}
+  - key: ShareStreamContract__WiseRavenShareCallbackApiKey
+    scope: RUN_TIME
+    type: SECRET
+    value: ${WISERAVENSHARE_STREAM_API_KEY}
   - key: OpenAI__Model
     scope: RUN_TIME
     value: gpt-4o-mini
