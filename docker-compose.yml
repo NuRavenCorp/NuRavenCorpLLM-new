@@ -1,49 +1,122 @@
-services:
+﻿services:
   postgres:
-    image: postgres:17-alpine
+    image: pgvector/pgvector:pg17        # pg17 build with pgvector pre-installed
     environment:
       POSTGRES_DB: nuraven-app
       POSTGRES_USER: nuraven_app
       POSTGRES_PASSWORD: nuraven-dev-password
     ports:
-      - "5432:5432"
+      - "55432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      # Runs once on first container start (skipped if data volume already exists)
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nuraven_app -d nuraven-app"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
 
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "56379:6379"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
 
-  api:
+  # Local AI engine -- exposes the OpenAI-compatible /v1/ API on port 11434
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    ports:
+      - "11435:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      # Allow requests from browser and backend containers without CORS blocks
+      - OLLAMA_ORIGINS=*
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    # Uncomment to enable NVIDIA GPU passthrough (requires nvidia-container-toolkit):
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  ollama-init:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command: >
+      ollama pull llama3.2 &&
+      ollama pull nomic-embed-text
+    restart: "no"
+
+  backend:
     build:
       context: .
       dockerfile: NuRavenCorpLLM.Server/Dockerfile
     depends_on:
-      - postgres
-      - redis
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
     environment:
       ASPNETCORE_URLS: http://+:8080
       ASPNETCORE_ENVIRONMENT: Development
-      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=nuraven-app;Username=nuraven_app;Password=nuraven-dev-password
+      ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=nuraven-app;Username=nuraven_app;Password=nuraven-dev-password"
       Redis__Configuration: redis:6379
       FolderKnowledge__RootPath: /data/sites
-      FolderKnowledge__IncludeSubdirectories: true
-      FolderKnowledge__ScanIntervalMinutes: 15
-      FolderKnowledge__MaxFileCharacters: 200000
+      FolderKnowledge__IncludeSubdirectories: "true"
+      FolderKnowledge__ScanIntervalMinutes: "15"
+      FolderKnowledge__MaxFileCharacters: "200000"
+      # Route LLM calls to the local Ollama container instead of OpenAI cloud
+      OpenAI__BaseUrl: http://ollama:11434/v1/
+      OpenAI__ApiKey: ollama
+      OpenAI__ChatModel: llama3.2
+      OpenAI__EmbeddingModel: nomic-embed-text
+      # Bootstrap admin login
+      BootstrapLogin__AdminEmail: admin@wiseravenshare.com
+      BootstrapLogin__AdminPassword: "1@Chinchin234"
     ports:
-      - "8080:8080"
+      - "15000:8080"
     volumes:
       - "E:/NuRavenCorp123:/data/sites:ro"
+    restart: unless-stopped
 
-  web:
+  frontend:
     build:
-      context: .
-      dockerfile: docker/client/Dockerfile
+      context: ./frontend
+      dockerfile: Dockerfile
     depends_on:
-      - api
+      - backend
     ports:
-      - "8081:80"
+      - "13000:80"
+    restart: unless-stopped
 
 volumes:
   postgres_data:
+  ollama_data:

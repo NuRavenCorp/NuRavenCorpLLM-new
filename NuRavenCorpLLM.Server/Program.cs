@@ -9,6 +9,7 @@ using NuRavenCorpLLM.Application.Services.Ai.Repositories;
 using NuRavenCorpLLM.Application.Services;
 using NuRavenCorpLLM.Application.Services.Assistant;
 using NuRavenCorpLLM.Core.Interfaces.Repositories.Assistant;
+using NuRavenCorpLLM.Entities;
 using NuRavenCorpLLM.Entities.Ai.DataSources;
 using NuRavenCorpLLM.Hubs;
 using NuRavenCorpLLM.Infrastructure.External;
@@ -46,7 +47,12 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             OnMessageReceived = context =>
             {
                 var path = context.HttpContext.Request.Path;
-                if (path.StartsWithSegments("/hubs/assistant") || path.StartsWithSegments("/hubs/ai-data"))
+                if (path.StartsWithSegments("/hubs/assistant")
+                    || path.StartsWithSegments("/hubs/ai-data")
+                    || path.StartsWithSegments("/hubs/agency")
+                    || path.StartsWithSegments("/hubs/media-agent")
+                    || path.StartsWithSegments("/hubs/notifications")
+                    || path.StartsWithSegments("/hubs/media"))
                 {
                     var accessToken = context.Request.Query["access_token"];
                     if (!string.IsNullOrWhiteSpace(accessToken))
@@ -106,6 +112,67 @@ builder.Services.AddScoped<IAssistantPersonaService, AssistantPersonaService>();
 builder.Services.AddScoped<PromptBuilder>();
 builder.Services.Configure<FolderKnowledgeOptions>(builder.Configuration.GetSection("FolderKnowledge"));
 builder.Services.Configure<OpenAiOptions>(builder.Configuration.GetSection("OpenAI"));
+static bool IsOllamaAvailable(string? ollamaBaseUrl, int timeoutSeconds = 2)
+{
+    if (string.IsNullOrWhiteSpace(ollamaBaseUrl))
+    {
+        return false;
+    }
+
+    try
+    {
+        var baseUri = new Uri(ollamaBaseUrl, UriKind.Absolute);
+        var healthUri = new Uri(baseUri, "../api/tags");
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 10)) };
+        var response = http.GetAsync(healthUri).GetAwaiter().GetResult();
+        return response.IsSuccessStatusCode;
+    }
+    catch
+    {
+        return false;
+    }
+}
+
+builder.Services.PostConfigure<OpenAiOptions>(opts =>
+{
+    var useOllama = builder.Configuration.GetValue<bool>("AI:UseOllama");
+    if (useOllama)
+    {
+        var ollamaBaseUrl = builder.Configuration["AI:OllamaBaseUrl"] ?? opts.BaseUrl;
+        var openAiBaseUrl = builder.Configuration["AI:OpenAIBaseUrl"];
+        var openAiModel = builder.Configuration["AI:OpenAIModel"];
+        var openAiKey = builder.Configuration["AI:OpenAIKey"];
+        var hasOpenAiFallback = !string.IsNullOrWhiteSpace(openAiKey);
+        var ollamaUp = IsOllamaAvailable(ollamaBaseUrl);
+
+        if (!ollamaUp && hasOpenAiFallback)
+        {
+            opts.ChatModel = openAiModel ?? opts.ChatModel;
+            if (!string.IsNullOrWhiteSpace(openAiBaseUrl))
+            {
+                opts.BaseUrl = openAiBaseUrl!;
+            }
+            opts.ApiKey = openAiKey!;
+            return;
+        }
+
+        opts.BaseUrl = ollamaBaseUrl;
+        opts.ChatModel = builder.Configuration["AI:OllamaModel"] ?? opts.ChatModel;
+        opts.EmbeddingModel = builder.Configuration["AI:OllamaEmbeddingModel"] ?? opts.EmbeddingModel;
+        opts.ApiKey = builder.Configuration["AI:OllamaApiKey"] ?? "local";
+        return;
+    }
+
+    opts.ChatModel = builder.Configuration["AI:OpenAIModel"] ?? opts.ChatModel;
+    if (!string.IsNullOrWhiteSpace(builder.Configuration["AI:OpenAIBaseUrl"]))
+    {
+        opts.BaseUrl = builder.Configuration["AI:OpenAIBaseUrl"]!;
+    }
+    if (!string.IsNullOrWhiteSpace(builder.Configuration["AI:OpenAIKey"]))
+    {
+        opts.ApiKey = builder.Configuration["AI:OpenAIKey"]!;
+    }
+});
 builder.Services.Configure<AssistantOptions>(builder.Configuration.GetSection("Assistant"));
 builder.Services.Configure<WebGroundingOptions>(builder.Configuration.GetSection("WebGrounding"));
 builder.Services.Configure<WhisperOptions>(builder.Configuration.GetSection("Whisper"));
@@ -160,7 +227,7 @@ builder.Services.AddSingleton<IDataQueryTemplateRepository, InMemoryDataQueryTem
 builder.Services.AddSingleton<IWiseRavenShareDb, WiseRavenShareDb>();
 
 builder.Services.AddHttpClient<OpenAiClient>();
-builder.Services.AddScoped<ILlmGateway>(sp => sp.GetRequiredService<OpenAiClient>());
+builder.Services.AddSingleton<ILlmGateway>(sp => sp.GetRequiredService<OpenAiClient>());
 builder.Services.AddScoped<IPgVectorStore, PgVectorStore>();
 builder.Services.AddScoped<IEmbeddingService, EmbeddingService>();
 builder.Services.AddSingleton<ITrainingCorpusMirrorService, TrainingCorpusMirrorService>();
@@ -183,6 +250,21 @@ builder.Services.AddScoped<IDataSourceAdapter, TruthDataSource>();
 builder.Services.AddScoped<IDataSourceAdapter, CollaborationDataSource>();
 builder.Services.AddScoped<IDataSourceAdapter, UsersDataSource>();builder.Services.AddScoped<IChatterLearningService, ChatterLearningService>();
 builder.Services.AddScoped<IFeedbackLearningService, FeedbackLearningService>();
+builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseRaven.WiseRavenTools>();
+
+// Media agent services
+builder.Services.AddSingleton<NuRavenCorpLLM.Application.Services.MediaAgent.IAgentToolRegistry,
+    NuRavenCorpLLM.Application.Services.MediaAgent.AgentToolRegistry>();
+builder.Services.AddSingleton<NuRavenCorpLLM.Application.Services.MediaAgent.IMediaAgentService,
+    NuRavenCorpLLM.Application.Services.MediaAgent.MediaAgentService>();
+builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.MediaAgent.IAgentToolExecutor,
+    NuRavenCorpLLM.Application.Services.MediaAgent.AgentToolExecutor>();
+builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseravenshareControl.IWiseravenshareInputLayer,
+    NuRavenCorpLLM.Application.Services.WiseravenshareControl.WiseravenshareInputLayer>();
+builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseravenshareControl.IWiseravenshareReasoningLayer,
+    NuRavenCorpLLM.Application.Services.WiseravenshareControl.WiseravenshareReasoningLayer>();
+builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseravenshareControl.IWiseravenshareExecutionLayer,
+    NuRavenCorpLLM.Application.Services.WiseravenshareControl.WiseravenshareExecutionLayer>();
 
 builder.Services.AddHostedService<AiDataSeedService>();
 builder.Services.AddHostedService<FolderKnowledgeIngestionService>();
@@ -276,6 +358,10 @@ app.UseAuthorization();
 app.MapControllers();
 app.MapHub<AssistantHub>("/hubs/assistant");
 app.MapHub<AiDataHub>("/hubs/ai-data");
+app.MapHub<AgencyHub>("/hubs/agency");
+app.MapHub<NuRavenCorpLLM.Hubs.MediaAgentHub>("/hubs/media-agent");
+app.MapHub<NuRavenCorpLLM.Hubs.NotificationHub>("/hubs/notifications");
+app.MapHub<NuRavenCorpLLM.Hubs.MediaHub>("/hubs/media");
 
 app.MapFallbackToFile("/index.html");
 
@@ -389,6 +475,25 @@ CREATE TABLE IF NOT EXISTS assistant_learning_samples (
     "DeletedAt" timestamp with time zone NULL
 );
 
+CREATE TABLE IF NOT EXISTS assistant_preference_samples (
+    "Id" uuid PRIMARY KEY,
+    "UserId" uuid NULL,
+    "ConversationId" uuid NULL,
+    "MessageId" uuid NULL,
+    "Prompt" text NOT NULL DEFAULT '',
+    "ChosenResponse" text NOT NULL DEFAULT '',
+    "RejectedResponse" text NOT NULL DEFAULT '',
+    "Source" character varying(80) NOT NULL DEFAULT 'feedback',
+    "PreferenceStrength" real NULL,
+    "IsUsedInTraining" boolean NOT NULL DEFAULT false,
+    "UsedInTrainingAt" timestamp with time zone NULL,
+    "TrainingBatchId" text NULL,
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted" boolean NOT NULL DEFAULT false,
+    "DeletedAt" timestamp with time zone NULL
+);
+
 CREATE TABLE IF NOT EXISTS assistant_feedback (
     "Id" uuid PRIMARY KEY,
     "MessageId" uuid NOT NULL,
@@ -405,7 +510,261 @@ CREATE TABLE IF NOT EXISTS assistant_feedback (
 );
 
 ALTER TABLE assistant_feedback ADD COLUMN IF NOT EXISTS "IsUsedInTraining" boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS agency_extensions (
+    "Id" uuid PRIMARY KEY,
+    "Key" character varying(80) NOT NULL,
+    "DisplayName" character varying(120) NOT NULL DEFAULT '',
+    "BaseUrl" character varying(2000) NULL,
+    "RouterPath" character varying(200) NOT NULL DEFAULT '/agent/router/execute',
+    "SchemaPath" character varying(200) NOT NULL DEFAULT '/agent/tools/schema',
+    "MetadataJson" character varying(4000) NULL,
+    "IsEnabled" boolean NOT NULL DEFAULT true,
+    "IsAgencyExtension" boolean NOT NULL DEFAULT true,
+    "LastHealthyAt" timestamp with time zone NULL,
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted" boolean NOT NULL DEFAULT false,
+    "DeletedAt" timestamp with time zone NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_agency_extensions_key" ON agency_extensions ("Key");
+CREATE INDEX IF NOT EXISTS "IX_agency_extensions_enabled_key" ON agency_extensions ("IsEnabled", "Key");
+
+CREATE TABLE IF NOT EXISTS user_identity_profiles (
+    "Id" uuid PRIMARY KEY,
+    "UserId" uuid NOT NULL,
+    "PreferredName" character varying(120) NULL,
+    "LegalName" character varying(120) NULL,
+    "Alias" character varying(120) NULL,
+    "Notes" character varying(2000) NULL,
+    "UsePreferredName" boolean NOT NULL DEFAULT true,
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted" boolean NOT NULL DEFAULT false,
+    "DeletedAt" timestamp with time zone NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_user_identity_profiles_userid" ON user_identity_profiles ("UserId");
+
+CREATE TABLE IF NOT EXISTS system_identity_records (
+    "Id" uuid PRIMARY KEY,
+    "Key" character varying(120) NOT NULL,
+    "Value" character varying(2000) NOT NULL DEFAULT '',
+    "Description" character varying(500) NULL,
+    "IsLocked" boolean NOT NULL DEFAULT false,
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted" boolean NOT NULL DEFAULT false,
+    "DeletedAt" timestamp with time zone NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_system_identity_records_key" ON system_identity_records ("Key");
+CREATE INDEX IF NOT EXISTS "IX_assistant_conversations_user_deleted_lastmessage"
+    ON assistant_conversations ("UserId", "IsDeleted", "LastMessageAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_assistant_messages_conversation_deleted_created"
+    ON assistant_messages ("ConversationId", "IsDeleted", "CreatedAt");
+CREATE INDEX IF NOT EXISTS "IX_assistant_messages_conversation_role_deleted_created"
+    ON assistant_messages ("ConversationId", "Role", "IsDeleted", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_assistant_feedback_training_queue"
+    ON assistant_feedback ("IsUsedInTraining", "IsDeleted", "CreatedAt");
+CREATE INDEX IF NOT EXISTS "IX_assistant_learning_samples_status_deleted_created"
+    ON assistant_learning_samples ("Status", "IsDeleted", "CreatedAt");
+CREATE INDEX IF NOT EXISTS "IX_assistant_learning_samples_message_deleted_created"
+    ON assistant_learning_samples ("MessageId", "IsDeleted", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_assistant_preference_samples_training_queue"
+    ON assistant_preference_samples ("IsUsedInTraining", "IsDeleted", "CreatedAt");
+CREATE INDEX IF NOT EXISTS "IX_assistant_preference_samples_conversation_deleted_created"
+    ON assistant_preference_samples ("ConversationId", "IsDeleted", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_assistant_preference_samples_user_deleted_created"
+    ON assistant_preference_samples ("UserId", "IsDeleted", "CreatedAt" DESC);
+
+CREATE TABLE IF NOT EXISTS media_agent_sessions (
+    "Id"                uuid PRIMARY KEY,
+    "SessionRef"        character varying(80) NOT NULL,
+    "Platform"          integer NOT NULL DEFAULT 0,
+    "UserId"            uuid NOT NULL,
+    "ExternalSessionRef" character varying(200) NULL,
+    "ExtensionKey"      character varying(80) NOT NULL DEFAULT 'wiseravenshare',
+    "Status"            integer NOT NULL DEFAULT 0,
+    "TurnCount"         integer NOT NULL DEFAULT 0,
+    "HistoryJson"       text NOT NULL DEFAULT '[]',
+    "EndedAt"           timestamp with time zone NULL,
+    "CreatedAt"         timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"         timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"         boolean NOT NULL DEFAULT false,
+    "DeletedAt"         timestamp with time zone NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_media_agent_sessions_sessionref"
+    ON media_agent_sessions ("SessionRef");
+CREATE INDEX IF NOT EXISTS "IX_media_agent_sessions_user_status_created"
+    ON media_agent_sessions ("UserId", "Status", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_media_agent_sessions_externalref_extension"
+    ON media_agent_sessions ("ExternalSessionRef", "ExtensionKey")
+    WHERE "ExternalSessionRef" IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS media_agent_turns (
+    "Id"              uuid PRIMARY KEY,
+    "SessionId"       uuid NOT NULL,
+    "TurnIndex"       integer NOT NULL DEFAULT 0,
+    "UserInput"       text NOT NULL DEFAULT '',
+    "AssistantText"   text NULL,
+    "ToolCallsJson"   jsonb NULL,
+    "ToolResultsJson" jsonb NULL,
+    "HasError"        boolean NOT NULL DEFAULT false,
+    "ErrorMessage"    character varying(2000) NULL,
+    "LatencyMs"       integer NOT NULL DEFAULT 0,
+    "CreatedAt"       timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"       timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"       boolean NOT NULL DEFAULT false,
+    "DeletedAt"       timestamp with time zone NULL,
+    CONSTRAINT "FK_media_agent_turns_session" FOREIGN KEY ("SessionId")
+        REFERENCES media_agent_sessions ("Id") ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS "IX_media_agent_turns_session_index"
+    ON media_agent_turns ("SessionId", "TurnIndex");
+
+CREATE TABLE IF NOT EXISTS karaoke_tracks (
+    "Id"        uuid PRIMARY KEY,
+    "Title"     character varying(160)  NOT NULL DEFAULT '',
+    "Artist"    character varying(160)  NULL,
+    "TrackUrl"  character varying(2000) NULL,
+    "Source"    character varying(80)   NOT NULL DEFAULT 'karaoke_tracks',
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted" boolean NOT NULL DEFAULT false,
+    "DeletedAt" timestamp with time zone NULL
+);
+
+CREATE TABLE IF NOT EXISTS karaoke_song_files (
+    "Id"          uuid PRIMARY KEY,
+    "OwnerUserId" uuid NOT NULL,
+    "Title"       character varying(160)  NOT NULL DEFAULT '',
+    "Artist"      character varying(160)  NULL,
+    "FileUrl"     character varying(2000) NOT NULL DEFAULT '',
+    "IsPublic"    boolean NOT NULL DEFAULT false,
+    "CreatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"   boolean NOT NULL DEFAULT false,
+    "DeletedAt"   timestamp with time zone NULL
+);
+
+CREATE TABLE IF NOT EXISTS live_stream_sessions (
+    "Id"          uuid PRIMARY KEY,
+    "OwnerUserId" uuid NOT NULL,
+    "StreamTitle" character varying(160) NOT NULL DEFAULT '',
+    "Scene"       character varying(80)  NOT NULL DEFAULT 'default',
+    "IsLive"      boolean NOT NULL DEFAULT false,
+    "MicMuted"    boolean NOT NULL DEFAULT false,
+    "CreatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"   boolean NOT NULL DEFAULT false,
+    "DeletedAt"   timestamp with time zone NULL
+);
+
+CREATE INDEX IF NOT EXISTS "IX_karaoke_tracks_title" ON karaoke_tracks ("Title");
+CREATE INDEX IF NOT EXISTS "IX_karaoke_tracks_artist" ON karaoke_tracks ("Artist");
+CREATE INDEX IF NOT EXISTS "IX_karaoke_song_files_owner_public_created"
+    ON karaoke_song_files ("OwnerUserId", "IsPublic", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_karaoke_song_files_title"
+    ON karaoke_song_files ("Title");
+CREATE INDEX IF NOT EXISTS "IX_live_stream_sessions_owner_live_updated"
+    ON live_stream_sessions ("OwnerUserId", "IsLive", "UpdatedAt" DESC);
 """;
 
     db.Database.ExecuteSqlRaw(sql);
+
+    if (!db.SystemIdentityRecords.Any(x => x.Key == "creator.primary_name"))
+    {
+        db.SystemIdentityRecords.Add(new SystemIdentityRecord
+        {
+            Key = "creator.primary_name",
+            Value = "Arnold Spence",
+            Description = "Primary creator identity used in highest-priority memory.",
+            IsLocked = true
+        });
+    }
+
+    if (!db.SystemIdentityRecords.Any(x => x.Key == "creator.role"))
+    {
+        db.SystemIdentityRecords.Add(new SystemIdentityRecord
+        {
+            Key = "creator.role",
+            Value = "Creator",
+            Description = "Role label for the creator identity.",
+            IsLocked = true
+        });
+    }
+
+    if (!db.AgencyExtensions.Any(x => x.Key == "wiseravenshare"))
+    {
+        db.AgencyExtensions.Add(new AgencyExtension
+        {
+            Key = "wiseravenshare",
+            DisplayName = "Wiseravenshare",
+            BaseUrl = "https://wiseravenshare.com",
+            RouterPath = "/agent/router/execute",
+            SchemaPath = "/agent/tools/schema",
+            IsEnabled = true,
+            IsAgencyExtension = true,
+            MetadataJson = """{"description":"Primary Wiseravenshare agency extension","platforms":["podcast","karaoke","golive"]}"""
+        });
+    }
+
+    // Platform-specific extension registrations so each platform is independently addressable
+    var platformExtensions = new[]
+    {
+        ("wiseravenshare-podcast", "Wiseravenshare Podcast", "/agent/podcast/execute",  "/agent/podcast/schemas",  """{"platform":"podcast","capabilities":["chapter_markers","research_notes","clip_highlights","co_host","audience_qa"]}"""),
+        ("wiseravenshare-karaoke", "Wiseravenshare Karaoke", "/agent/karaoke/execute",  "/agent/karaoke/schemas",  """{"platform":"karaoke","capabilities":["tempo","lyric_speed","queue","vocal_key","audio_effects","scoring"]}"""),
+        ("wiseravenshare-golive",  "Wiseravenshare Go Live", "/agent/golive/execute",   "/agent/golive/schemas",   """{"platform":"golive","capabilities":["overlays","camera","mute","blur","chat_moderation","audience_summary"]}"""),
+    };
+
+    foreach (var (key, name, routerPath, schemaPath, meta) in platformExtensions)
+    {
+        if (!db.AgencyExtensions.Any(x => x.Key == key))
+        {
+            db.AgencyExtensions.Add(new AgencyExtension
+            {
+                Key = key,
+                DisplayName = name,
+                BaseUrl = "https://wiseravenshare.com",
+                RouterPath = routerPath,
+                SchemaPath = schemaPath,
+                IsEnabled = true,
+                IsAgencyExtension = true,
+                MetadataJson = meta
+            });
+        }
+    }
+
+    // Wiseravenshare integration identity records
+    var identitySeeds = new[]
+    {
+        ("integration.wiseravenshare.name",    "Wiseravenshare",             "Display name of the primary Wiseravenshare extension."),
+        ("integration.wiseravenshare.base_url", "https://wiseravenshare.com", "Base URL for Wiseravenshare API calls."),
+        ("integration.wiseravenshare.platforms","podcast,karaoke,golive",     "Comma-separated media platforms enabled on Wiseravenshare."),
+        ("agent.max_tools_per_turn",            "5",                          "Maximum tool calls the media agent may make in one turn."),
+        ("agent.max_history_messages",          "24",                         "Sliding context window size for media agent sessions."),
+    };
+
+    foreach (var (key, value, description) in identitySeeds)
+    {
+        if (!db.SystemIdentityRecords.Any(x => x.Key == key))
+        {
+            db.SystemIdentityRecords.Add(new SystemIdentityRecord
+            {
+                Key = key,
+                Value = value,
+                Description = description,
+                IsLocked = false
+            });
+        }
+    }
+
+    if (db.ChangeTracker.HasChanges())
+    {
+        db.SaveChanges();
+    }
 }

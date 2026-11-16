@@ -25,7 +25,11 @@ public class LlmRequest
     public string? SystemPrompt { get; set; }
 }
 
-public record LlmMessage(string Role, string Content);
+public record LlmMessage(
+    string Role,
+    string Content,
+    List<LlmToolCall>? ToolCalls = null,
+    string? ToolCallId = null);
 public record LlmTool(string Name, string Description, JsonDocument Parameters);
 
 public class LlmResponse
@@ -37,6 +41,6 @@ public class LlmResponse
     public string Model { get; set; } = string.Empty;
 }
 
-public record LlmToolCall(string Name, JsonDocument Arguments);
+public record LlmToolCall(string Id, string Name, JsonDocument Arguments);
 
 public record LlmStreamChunk(string? Delta, bool Done, int? PromptTokens = null, int? CompletionTokens = null);

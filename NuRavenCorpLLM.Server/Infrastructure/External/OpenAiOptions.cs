@@ -15,6 +15,7 @@ public class OpenAiOptions
     public string BaseUrl { get; set; } = "https://api.openai.com/v1/";
     public string ChatModel { get; set; } = "gpt-4o-mini";
     public string EmbeddingModel { get; set; } = "text-embedding-3-small";
+    public int RequestTimeoutSeconds { get; set; } = 45;
 }
 
 public class OpenAiClient
@@ -41,28 +42,44 @@ public class OpenAiClient
             ["model"] = req.Model ?? _opts.ChatModel,
             ["temperature"] = req.Temperature,
             ["max_tokens"] = req.MaxTokens,
-            ["messages"] = req.Messages.Select(m => new { role = m.Role, content = m.Content }).ToArray()
+            ["messages"] = BuildMessages(req.Messages)
         };
         if (req.JsonMode) body["response_format"] = new { type = "json_object" };
+        if (req.Tools is { Count: > 0 })
+        {
+            body["tools"] = req.Tools.Select(BuildToolDefinition).ToArray();
+            body["tool_choice"] = "auto";
+        }
 
         var json = JsonSerializer.Serialize(body);
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
-        using var response = await _http.PostAsync("chat/completions", content, ct);
+        using var timeoutCts = BuildTimeoutToken(ct);
+        using var response = await _http.PostAsync("chat/completions", content, timeoutCts.Token);
         response.EnsureSuccessStatusCode();
 
-        using var stream = await response.Content.ReadAsStreamAsync(ct);
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: timeoutCts.Token);
         var root = doc.RootElement;
 
-        var msgContent = root.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString() ?? "";
+        var message = root.GetProperty("choices")[0].GetProperty("message");
+        var msgContent = message.TryGetProperty("content", out var contentElement)
+            && contentElement.ValueKind != JsonValueKind.Null
+            ? contentElement.GetString() ?? string.Empty
+            : string.Empty;
+        var toolCalls = ParseToolCalls(message);
         var usage = root.TryGetProperty("usage", out var u) ? u : default;
 
         return new LlmResponse
         {
             Content = msgContent,
             Model = root.GetProperty("model").GetString() ?? "",
-            PromptTokens = usage.ValueKind == JsonValueKind.Object ? usage.GetProperty("prompt_tokens").GetInt32() : 0,
-            CompletionTokens = usage.ValueKind == JsonValueKind.Object ? usage.GetProperty("completion_tokens").GetInt32() : 0
+            PromptTokens = usage.ValueKind == JsonValueKind.Object && usage.TryGetProperty("prompt_tokens", out var prompt)
+                ? prompt.GetInt32()
+                : 0,
+            CompletionTokens = usage.ValueKind == JsonValueKind.Object && usage.TryGetProperty("completion_tokens", out var completion)
+                ? completion.GetInt32()
+                : 0,
+            ToolCalls = toolCalls
         };
     }
 
@@ -75,20 +92,26 @@ public class OpenAiClient
             ["model"] = req.Model ?? _opts.ChatModel,
             ["temperature"] = req.Temperature,
             ["max_tokens"] = req.MaxTokens,
-            ["messages"] = req.Messages.Select(m => new { role = m.Role, content = m.Content }).ToArray(),
+            ["messages"] = BuildMessages(req.Messages),
             ["stream"] = true,
             ["stream_options"] = new { include_usage = true }
         };
+        if (req.Tools is { Count: > 0 })
+        {
+            body["tools"] = req.Tools.Select(BuildToolDefinition).ToArray();
+            body["tool_choice"] = "auto";
+        }
 
         var json = JsonSerializer.Serialize(body);
         using var request = new HttpRequestMessage(HttpMethod.Post, "chat/completions")
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
-        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var timeoutCts = BuildTimeoutToken(ct);
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
         response.EnsureSuccessStatusCode();
 
-        using var stream = await response.Content.ReadAsStreamAsync(ct);
+        using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token);
         using var reader = new StreamReader(stream, Encoding.UTF8);
 
         int promptTokens = 0, completionTokens = 0;
@@ -135,10 +158,11 @@ public class OpenAiClient
         };
         var json = JsonSerializer.Serialize(body);
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
-        using var response = await _http.PostAsync("embeddings", content, ct);
+        using var timeoutCts = BuildTimeoutToken(ct);
+        using var response = await _http.PostAsync("embeddings", content, timeoutCts.Token);
         response.EnsureSuccessStatusCode();
         using var doc = await JsonDocument.ParseAsync(
-            await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+            await response.Content.ReadAsStreamAsync(timeoutCts.Token), cancellationToken: timeoutCts.Token);
         var arr = doc.RootElement.GetProperty("data")[0].GetProperty("embedding");
         var result = new float[arr.GetArrayLength()];
         int i = 0;
@@ -155,5 +179,136 @@ public class OpenAiClient
     {
         await foreach (var chunk in ChatStreamAsync(request, ct))
             yield return chunk;
+    }
+
+    private CancellationTokenSource BuildTimeoutToken(CancellationToken outerToken)
+    {
+        var timeoutSeconds = Math.Clamp(_opts.RequestTimeoutSeconds, 5, 300);
+        var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(outerToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+        return timeoutCts;
+    }
+
+    private static object[] BuildMessages(IReadOnlyList<LlmMessage> messages)
+    {
+        var result = new List<object>(messages.Count);
+        foreach (var message in messages)
+        {
+            if (string.Equals(message.Role, "tool", StringComparison.OrdinalIgnoreCase))
+            {
+                if (string.IsNullOrWhiteSpace(message.ToolCallId))
+                {
+                    throw new InvalidOperationException("Tool messages must include tool_call_id.");
+                }
+
+                result.Add(new
+                {
+                    role = "tool",
+                    tool_call_id = message.ToolCallId,
+                    content = message.Content
+                });
+                continue;
+            }
+
+            if (string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase) &&
+                message.ToolCalls is { Count: > 0 })
+            {
+                result.Add(new
+                {
+                    role = "assistant",
+                    content = message.Content,
+                    tool_calls = message.ToolCalls.Select(toolCall => new
+                    {
+                        id = toolCall.Id,
+                        type = "function",
+                        function = new
+                        {
+                            name = toolCall.Name,
+                            arguments = toolCall.Arguments.RootElement.GetRawText()
+                        }
+                    }).ToArray()
+                });
+                continue;
+            }
+
+            result.Add(new
+            {
+                role = message.Role,
+                content = message.Content
+            });
+        }
+
+        return result.ToArray();
+    }
+
+    private static object BuildToolDefinition(LlmTool tool)
+    {
+        var parameters = JsonSerializer.Deserialize<JsonElement>(tool.Parameters.RootElement.GetRawText());
+        return new
+        {
+            type = "function",
+            function = new
+            {
+                name = tool.Name,
+                description = tool.Description,
+                parameters
+            }
+        };
+    }
+
+    private static List<LlmToolCall>? ParseToolCalls(JsonElement message)
+    {
+        if (!message.TryGetProperty("tool_calls", out var toolCallsElement) ||
+            toolCallsElement.ValueKind != JsonValueKind.Array ||
+            toolCallsElement.GetArrayLength() == 0)
+        {
+            return null;
+        }
+
+        var toolCalls = new List<LlmToolCall>();
+        foreach (var toolCallElement in toolCallsElement.EnumerateArray())
+        {
+            var id = toolCallElement.TryGetProperty("id", out var idElement)
+                ? idElement.GetString() ?? Guid.NewGuid().ToString("N")
+                : Guid.NewGuid().ToString("N");
+            if (!toolCallElement.TryGetProperty("function", out var functionElement) ||
+                functionElement.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            var name = functionElement.TryGetProperty("name", out var nameElement)
+                ? nameElement.GetString() ?? string.Empty
+                : string.Empty;
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+
+            var argumentsRaw = functionElement.TryGetProperty("arguments", out var argumentsElement)
+                ? argumentsElement.GetString()
+                : null;
+            var arguments = ParseArguments(argumentsRaw);
+            toolCalls.Add(new LlmToolCall(id, name, arguments));
+        }
+
+        return toolCalls.Count > 0 ? toolCalls : null;
+    }
+
+    private static JsonDocument ParseArguments(string? rawArguments)
+    {
+        if (string.IsNullOrWhiteSpace(rawArguments))
+        {
+            return JsonDocument.Parse("{}");
+        }
+
+        try
+        {
+            return JsonDocument.Parse(rawArguments);
+        }
+        catch (JsonException)
+        {
+            return JsonDocument.Parse("{}");
+        }
     }
 }

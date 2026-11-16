@@ -12,11 +12,20 @@ public class ApplicationDbContext : DbContext
     }
 
     public DbSet<User> Users => Set<User>();
+    public DbSet<AgencyExtension> AgencyExtensions => Set<AgencyExtension>();
+    public DbSet<UserIdentityProfile> UserIdentityProfiles => Set<UserIdentityProfile>();
+    public DbSet<SystemIdentityRecord> SystemIdentityRecords => Set<SystemIdentityRecord>();
     public DbSet<AssistantConversation> AssistantConversations => Set<AssistantConversation>();
     public DbSet<AssistantMessage> AssistantMessages => Set<AssistantMessage>();
     public DbSet<AssistantFeedback> AssistantFeedback => Set<AssistantFeedback>();
     public DbSet<AssistantKnowledge> AssistantKnowledge => Set<AssistantKnowledge>();
     public DbSet<AssistantLearningSample> AssistantLearningSamples => Set<AssistantLearningSample>();
+    public DbSet<AssistantPreferenceSample> AssistantPreferenceSamples => Set<AssistantPreferenceSample>();
+    public DbSet<MediaAgentSession> MediaAgentSessions => Set<MediaAgentSession>();
+    public DbSet<MediaAgentTurn> MediaAgentTurns => Set<MediaAgentTurn>();
+    public DbSet<KaraokeTrack> KaraokeTracks => Set<KaraokeTrack>();
+    public DbSet<KaraokeSongFile> KaraokeSongFiles => Set<KaraokeSongFile>();
+    public DbSet<LiveStreamSession> LiveStreamSessions => Set<LiveStreamSession>();
 
     public DbSet<DataQuery> DataQueries => Set<DataQuery>();
     public DbSet<DataQueryTemplate> DataQueryTemplates => Set<DataQueryTemplate>();
@@ -48,10 +57,48 @@ public class ApplicationDbContext : DbContext
             entity.Property(x => x.Embedding).HasColumnName("embedding");
         });
         modelBuilder.Entity<AssistantLearningSample>().ToTable("assistant_learning_samples");
+        modelBuilder.Entity<AssistantPreferenceSample>().ToTable("assistant_preference_samples");
         modelBuilder.Entity<AssistantFeedback>(entity =>
         {
             entity.ToTable("assistant_feedback");
             entity.Property(x => x.IsProcessed).HasColumnName("IsUsedInTraining");
+        });
+        modelBuilder.Entity<AgencyExtension>().ToTable("agency_extensions");
+        modelBuilder.Entity<UserIdentityProfile>().ToTable("user_identity_profiles");
+        modelBuilder.Entity<SystemIdentityRecord>().ToTable("system_identity_records");
+        modelBuilder.Entity<MediaAgentSession>(entity =>
+        {
+            entity.ToTable("media_agent_sessions");
+            entity.HasIndex(x => x.SessionRef).IsUnique();
+            entity.HasIndex(x => new { x.UserId, x.Status, x.CreatedAt });
+            entity.HasIndex(x => new { x.ExternalSessionRef, x.ExtensionKey })
+                  .HasFilter("\"ExternalSessionRef\" IS NOT NULL");
+        });
+        modelBuilder.Entity<MediaAgentTurn>(entity =>
+        {
+            entity.ToTable("media_agent_turns");
+            entity.HasIndex(x => new { x.SessionId, x.TurnIndex });
+            entity.HasOne(x => x.Session)
+                  .WithMany(x => x.Turns)
+                  .HasForeignKey(x => x.SessionId)
+                  .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<KaraokeTrack>(entity =>
+        {
+            entity.ToTable("karaoke_tracks");
+            entity.HasIndex(x => x.Title);
+            entity.HasIndex(x => x.Artist);
+        });
+        modelBuilder.Entity<KaraokeSongFile>(entity =>
+        {
+            entity.ToTable("karaoke_song_files");
+            entity.HasIndex(x => new { x.OwnerUserId, x.IsPublic, x.CreatedAt });
+            entity.HasIndex(x => x.Title);
+        });
+        modelBuilder.Entity<LiveStreamSession>(entity =>
+        {
+            entity.ToTable("live_stream_sessions");
+            entity.HasIndex(x => new { x.OwnerUserId, x.IsLive, x.UpdatedAt });
         });
     }
 }

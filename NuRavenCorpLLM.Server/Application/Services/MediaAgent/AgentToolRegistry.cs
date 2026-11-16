@@ -1,0 +1,205 @@
+// Application/Services/MediaAgent/AgentToolRegistry.cs
+using System.Text.Json;
+using NuRavenCorpLLM.Services;
+
+namespace NuRavenCorpLLM.Application.Services.MediaAgent;
+
+public enum MediaPlatform { Podcast, Karaoke, GoLive }
+
+public interface IAgentToolRegistry
+{
+    IReadOnlyList<LlmTool> GetTools(MediaPlatform platform);
+}
+
+public class AgentToolRegistry : IAgentToolRegistry
+{
+    private static readonly IReadOnlyDictionary<MediaPlatform, LlmTool[]> _platformTools =
+        new Dictionary<MediaPlatform, LlmTool[]>
+        {
+            [MediaPlatform.Podcast] = PodcastTools(),
+            [MediaPlatform.Karaoke] = KaraokeTools(),
+            [MediaPlatform.GoLive]  = GoLiveTools(),
+        };
+
+    public IReadOnlyList<LlmTool> GetTools(MediaPlatform platform)
+        => _platformTools.TryGetValue(platform, out var tools) ? tools : Array.Empty<LlmTool>();
+
+    private static LlmTool[] PodcastTools() =>
+    [
+        Tool("add_chapter_marker",
+            "Stamps the current time as a new chapter with a title and optional summary.",
+            new { type = "object",
+                  properties = new {
+                      title   = new { type = "string", description = "Chapter title" },
+                      summary = new { type = "string", description = "One-line summary (optional)" }
+                  },
+                  required = new[] { "title" } }),
+
+        Tool("display_research_note",
+            "Pushes a fact-check or research note to the host screen overlay.",
+            new { type = "object",
+                  properties = new {
+                      claim   = new { type = "string", description = "Claim being checked" },
+                      finding = new { type = "string", description = "Verified finding or correction" },
+                      source  = new { type = "string", description = "Source URL or name" }
+                  },
+                  required = new[] { "claim", "finding" } }),
+
+        Tool("clip_highlight",
+            "Marks the last N seconds as a highlight clip for social sharing.",
+            new { type = "object",
+                  properties = new {
+                      duration_seconds = new { type = "integer", description = "Clip length in seconds (5-120)" },
+                      label            = new { type = "string",  description = "Short label for the clip" }
+                  },
+                  required = new[] { "duration_seconds" } }),
+
+        Tool("send_co_host_message",
+            "Injects an AI co-host voice line into the podcast stream.",
+            new { type = "object",
+                  properties = new {
+                      text     = new { type = "string", description = "What the AI co-host should say" },
+                      voice_id = new { type = "string", description = "Voice ID (optional)" }
+                  },
+                  required = new[] { "text" } }),
+
+        Tool("summarize_audience_qa",
+            "Collects pending audience questions and returns a grouped summary.",
+            new { type = "object",
+                  properties = new {
+                      max_questions = new { type = "integer", description = "Maximum questions to include (default 5)" }
+                  },
+                  required = Array.Empty<string>() }),
+    ];
+
+    private static LlmTool[] KaraokeTools() =>
+    [
+        Tool("karaoke.adjust_tempo",
+            "Changes the BPM of the current backing track by a delta (positive = faster).",
+            new { type = "object",
+                  properties = new {
+                      bpm_delta = new { type = "number", description = "BPM change, e.g. +2 or -3. Range -10 to +10." }
+                  },
+                  required = new[] { "bpm_delta" } }),
+
+        Tool("karaoke.adjust_lyric_scroll",
+            "Increases or decreases the lyric display scroll speed.",
+            new { type = "object",
+                  properties = new {
+                      speed_factor = new { type = "number", description = "Multiplier (0.5 = half speed, 2.0 = double speed)" }
+                  },
+                  required = new[] { "speed_factor" } }),
+
+        Tool("karaoke.queue_song",
+            "Adds a song to the karaoke queue by title and optional singer name.",
+            new { type = "object",
+                  properties = new {
+                      title  = new { type = "string", description = "Song title" },
+                      artist = new { type = "string", description = "Artist name (optional)" },
+                      singer = new { type = "string", description = "Person requesting (optional)" }
+                  },
+                  required = new[] { "title" } }),
+
+        Tool("karaoke.adjust_key",
+            "Transposes the vocal key of the current or next track.",
+            new { type = "object",
+                  properties = new {
+                      semitones = new { type = "integer", description = "Semitone shift. Range -6 to +6." }
+                  },
+                  required = new[] { "semitones" } }),
+
+        Tool("karaoke.set_audio_effects",
+            "Adjusts echo, reverb, or other vocal effects in real time.",
+            new { type = "object",
+                  properties = new {
+                      effect    = new { type = "string" },
+                      intensity = new { type = "number", description = "0.0 (off) to 1.0 (max)" }
+                  },
+                  required = new[] { "effect", "intensity" } }),
+
+        Tool("karaoke.live_scoring",
+            "Posts a live score or hype message for the current singer.",
+            new { type = "object",
+                  properties = new {
+                      singer_name = new { type = "string" },
+                      score       = new { type = "number", description = "Score 0-100" },
+                      message     = new { type = "string", description = "Optional hype message" }
+                  },
+                  required = new[] { "singer_name", "score" } }),
+
+        Tool("karaoke.clear_queue",
+            "Clears the active karaoke queue.",
+            new { type = "object",
+                  properties = new {
+                      reason = new { type = "string", description = "Optional reason for queue clear." }
+                  },
+                  required = Array.Empty<string>() }),
+
+        Tool("karaoke.stop_session",
+            "Stops the current karaoke session.",
+            new { type = "object",
+                  properties = new {
+                      reason = new { type = "string", description = "Optional session stop reason." }
+                  },
+                  required = Array.Empty<string>() }),
+    ];
+
+    private static LlmTool[] GoLiveTools() =>
+    [
+        Tool("trigger_overlay",
+            "Displays a graphic overlay, poll, or banner on the live stream.",
+            new { type = "object",
+                  properties = new {
+                      overlay_type = new { type = "string" },
+                      content      = new { type = "string", description = "Text or JSON payload for the overlay" },
+                      duration_ms  = new { type = "integer", description = "Display duration in ms (0 = manual dismiss)" }
+                  },
+                  required = new[] { "overlay_type", "content" } }),
+
+        Tool("switch_camera",
+            "Switches the active camera or scene in the live broadcast.",
+            new { type = "object",
+                  properties = new {
+                      camera_id = new { type = "string", description = "Camera/scene identifier" }
+                  },
+                  required = new[] { "camera_id" } }),
+
+        Tool("mute_audio",
+            "Mutes or unmutes the stream audio for a specified track.",
+            new { type = "object",
+                  properties = new {
+                      track  = new { type = "string" },
+                      muted  = new { type = "boolean" }
+                  },
+                  required = new[] { "track", "muted" } }),
+
+        Tool("blur_video_region",
+            "Applies a blur to a rectangular region of the video frame.",
+            new { type = "object",
+                  properties = new {
+                      region  = new { type = "string", description = "Region: 'full', 'top-half', or 'x,y,w,h' pixels" },
+                      enabled = new { type = "boolean" }
+                  },
+                  required = new[] { "region", "enabled" } }),
+
+        Tool("filter_chat_message",
+            "Removes or hides a specific chat message by ID.",
+            new { type = "object",
+                  properties = new {
+                      message_id = new { type = "string" },
+                      reason     = new { type = "string", description = "Moderation reason" }
+                  },
+                  required = new[] { "message_id" } }),
+
+        Tool("push_audience_summary",
+            "Sends a grouped summary of chat sentiment/questions to the host teleprompter.",
+            new { type = "object",
+                  properties = new {
+                      max_items = new { type = "integer", description = "Max topic clusters (default 3)" }
+                  },
+                  required = Array.Empty<string>() }),
+    ];
+
+    private static LlmTool Tool(string name, string description, object parameters)
+        => new(name, description, JsonSerializer.SerializeToDocument(parameters));
+}

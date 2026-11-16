@@ -1,10 +1,12 @@
+import os
+
 import torch
 from fastapi import FastAPI
 from pydantic import BaseModel
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-MODEL_DIR = "./quadro_fineweb_output/final"
-DEVICE = "cpu"
+MODEL_DIR = os.getenv("MODEL_DIR", "./quadro_fineweb_output/final")
+DEVICE = os.getenv("DEVICE", "cpu")
 
 tokenizer = AutoTokenizer.from_pretrained(MODEL_DIR)
 model = AutoModelForCausalLM.from_pretrained(MODEL_DIR).to(DEVICE)

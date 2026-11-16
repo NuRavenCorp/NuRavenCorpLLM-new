@@ -63,6 +63,29 @@ def _latest_valid_checkpoint(output_dir: str) -> str | None:
     return os.path.join(output_dir, ckpts[-1])
 
 
+def _checkpoint_config_matches(ckpt_dir: str, model_config: GPT2Config) -> bool:
+    cfg_path = os.path.join(ckpt_dir, "config.json")
+    if not os.path.isfile(cfg_path):
+        return False
+    try:
+        with open(cfg_path, "r", encoding="utf-8") as f:
+            ckpt_cfg = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return False
+
+    expected = {
+        "vocab_size": int(model_config.vocab_size),
+        "n_positions": int(model_config.n_positions),
+        "n_embd": int(model_config.n_embd),
+        "n_layer": int(model_config.n_layer),
+        "n_head": int(model_config.n_head),
+    }
+    for key, value in expected.items():
+        if int(ckpt_cfg.get(key, -1)) != value:
+            return False
+    return True
+
+
 def main():
     # ============================================================
     # 1. Hardware detection
@@ -245,9 +268,12 @@ def main():
     # 7. Resume from latest valid checkpoint
     # ============================================================
     resume_from = _latest_valid_checkpoint(training_args.output_dir)
-    if resume_from:
+    if resume_from and _checkpoint_config_matches(resume_from, config):
         print(f"Resuming from {resume_from}")
         trainer.train(resume_from_checkpoint=resume_from)
+    elif resume_from:
+        print(f"Skipping incompatible checkpoint {resume_from}; starting fresh run with current model config.")
+        trainer.train()
     else:
         trainer.train()
 

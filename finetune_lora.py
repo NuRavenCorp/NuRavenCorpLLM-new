@@ -205,8 +205,13 @@ def train(args: argparse.Namespace) -> None:
     import torch
     from datasets import Dataset  # type: ignore[import]
     from peft import LoraConfig, TaskType, get_peft_model  # type: ignore[import]
-    from transformers import AutoModelForCausalLM, AutoTokenizer
-    from trl import SFTTrainer, SFTConfig  # type: ignore[import]
+    from transformers import (
+        AutoModelForCausalLM,
+        AutoTokenizer,
+        DataCollatorForLanguageModeling,
+        Trainer,
+        TrainingArguments,
+    )
 
     # Force CPU — avoids CUDA kernel compatibility issues on non-standard GPUs
     device = "cpu"
@@ -243,10 +248,36 @@ def train(args: argparse.Namespace) -> None:
 
     # Format into full training strings
     def format_example(example):
+        # Support chat-style rows: {"messages":[{"role":"system|user|assistant","content":"..."}]}
+        if isinstance(example.get("messages"), list):
+            msgs = example.get("messages") or []
+            system_text = ""
+            user_text = ""
+            assistant_text = ""
+            for msg in msgs:
+                role = (msg.get("role") or "").strip().lower() if isinstance(msg, dict) else ""
+                content = (msg.get("content") or "").strip() if isinstance(msg, dict) else ""
+                if not content:
+                    continue
+                if role == "system" and not system_text:
+                    system_text = content
+                elif role == "user" and not user_text:
+                    user_text = content
+                elif role == "assistant" and not assistant_text:
+                    assistant_text = content
+
+            instruction = user_text
+            input_text = system_text
+            output_text = assistant_text
+        else:
+            instruction = example.get("instruction", example.get("prompt", ""))
+            input_text = example.get("input", "")
+            output_text = example.get("output", example.get("response", example.get("completion", "")))
+
         text = build_alpaca_prompt(
-            instruction=example.get("instruction", example.get("prompt", "")),
-            input_text=example.get("input", ""),
-            output=example.get("output", example.get("response", example.get("completion", ""))),
+            instruction=instruction,
+            input_text=input_text,
+            output=output_text,
         )
         return {"text": text}
 
@@ -271,31 +302,70 @@ def train(args: argparse.Namespace) -> None:
     if args.lr > 5e-5:
         print("WARNING: learning rate is high for small datasets. Recommended range: 2e-5 to 5e-5.")
 
-    sft_config = SFTConfig(
-        output_dir=args.output_dir,
-        num_train_epochs=args.epochs,
-        max_steps=effective_max_steps,
-        per_device_train_batch_size=args.batch_size,
-        gradient_accumulation_steps=args.grad_accum,
-        learning_rate=args.lr,
-        lr_scheduler_type="cosine",
-        warmup_steps=min(50, max(1, schedule_steps // 10)),
-        logging_steps=10,
-        save_steps=max(10, schedule_steps // 4),
-        save_total_limit=2,
-        fp16=False,
-        bf16=False,
-        use_cpu=True,
-        report_to="none",
-        dataset_text_field="text",
-        max_length=args.max_seq_length,
-    )
+    # Prefer TRL when available, but gracefully fall back to pure Transformers
+    # for Python runtimes where TRL deps (notably wandb/protobuf) may break.
+    trainer = None
+    try:
+        from trl import SFTConfig, SFTTrainer  # type: ignore[import]
 
-    trainer = SFTTrainer(
-        model=model,
-        args=sft_config,
-        train_dataset=dataset,
-    )
+        sft_config = SFTConfig(
+            output_dir=args.output_dir,
+            num_train_epochs=args.epochs,
+            max_steps=effective_max_steps,
+            per_device_train_batch_size=args.batch_size,
+            gradient_accumulation_steps=args.grad_accum,
+            learning_rate=args.lr,
+            lr_scheduler_type="cosine",
+            warmup_steps=min(50, max(1, schedule_steps // 10)),
+            logging_steps=10,
+            save_steps=max(10, schedule_steps // 4),
+            save_total_limit=2,
+            fp16=False,
+            bf16=False,
+            use_cpu=True,
+            report_to="none",
+            dataset_text_field="text",
+            max_length=args.max_seq_length,
+        )
+
+        trainer = SFTTrainer(
+            model=model,
+            args=sft_config,
+            train_dataset=dataset,
+        )
+    except Exception as ex:
+        print(f"TRL SFTTrainer unavailable, falling back to Transformers Trainer: {ex}")
+        tokenized = dataset.map(
+            lambda row: tokenizer(row["text"], truncation=True, max_length=args.max_seq_length),
+            remove_columns=dataset.column_names,
+        )
+        tokenized = tokenized.filter(lambda row: len(row["input_ids"]) > 1)
+
+        train_args = TrainingArguments(
+            output_dir=args.output_dir,
+            num_train_epochs=args.epochs,
+            max_steps=effective_max_steps,
+            per_device_train_batch_size=args.batch_size,
+            gradient_accumulation_steps=args.grad_accum,
+            learning_rate=args.lr,
+            lr_scheduler_type="cosine",
+            warmup_steps=min(50, max(1, schedule_steps // 10)),
+            logging_steps=10,
+            save_steps=max(10, schedule_steps // 4),
+            save_total_limit=2,
+            fp16=False,
+            bf16=False,
+            use_cpu=True,
+            report_to="none",
+            remove_unused_columns=False,
+        )
+        collator = DataCollatorForLanguageModeling(tokenizer=tokenizer, mlm=False)
+        trainer = Trainer(
+            model=model,
+            args=train_args,
+            train_dataset=tokenized,
+            data_collator=collator,
+        )
 
     print("Starting LoRA fine-tuning...")
     trainer.train()

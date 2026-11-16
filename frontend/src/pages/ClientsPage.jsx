@@ -14,25 +14,43 @@ import { FiPlus, FiUsers, FiKey, FiCopy, FiTrash2, FiActivity } from 'react-icon
 export default function ClientsPage() {
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [selected, setSelected] = useState(null);
   const [keys, setKeys] = useState([]);
   const [form, setForm] = useState({ name: '', description: '', contactEmail: '' });
   const [newKey, setNewKey] = useState(null);
+  const toList = (value) => (
+    Array.isArray(value)
+      ? value
+      : Array.isArray(value?.items)
+        ? value.items
+        : Array.isArray(value?.results)
+          ? value.results
+          : []
+  );
 
   const load = async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const { data } = await api.get(endpoints.clients);
-      setClients(data);
+      setClients(toList(data));
+    } catch {
+      setClients([]);
+      setLoadError('Unable to load clients right now.');
     } finally { setLoading(false); }
   };
 
   useEffect(() => { load(); }, []);
 
   const loadKeys = async (clientId) => {
-    const { data } = await api.get(`${endpoints.clients}/${clientId}/keys`);
-    setKeys(data);
+    try {
+      const { data } = await api.get(`${endpoints.clients}/${clientId}/keys`);
+      setKeys(toList(data));
+    } catch {
+      setKeys([]);
+    }
   };
 
   const openClient = (c) => {
@@ -76,6 +94,11 @@ export default function ClientsPage() {
       subtitle="API consumers, keys, and event streams"
       action={<Button icon={<FiPlus />} onClick={() => setModalOpen(true)}>New client</Button>}
     >
+      {loadError && (
+        <Card style={{ marginBottom: 16 }}>
+          <p style={{ margin: 0, fontSize: 13, color: 'var(--danger)' }}>{loadError}</p>
+        </Card>
+      )}
       <div style={{ display: 'grid', gridTemplateColumns: selected ? '1fr 1.2fr' : '1fr', gap: 20 }}>
         <div className="grid-auto">
           {clients.length === 0 && (
@@ -107,7 +130,7 @@ export default function ClientsPage() {
                 <div style={{ flex: 1 }}>
                   <div style={{ fontWeight: 700, fontSize: 14 }}>{c.name}</div>
                   <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    {c.contactEmail || 'no contact'} · {relativeTime(c.createdAt)}
+                    {c.contactEmail || 'no contact'} · {relativeTime(c.createdAt, 'unknown')}
                   </div>
                 </div>
               </div>

@@ -48,6 +48,25 @@ CREATE TABLE "AssistantLearningSamples" (
     CONSTRAINT "PK_AssistantLearningSamples" PRIMARY KEY ("Id")
 );
 
+CREATE TABLE assistant_preference_samples (
+    "Id" uuid PRIMARY KEY,
+    "UserId" uuid,
+    "ConversationId" uuid,
+    "MessageId" uuid,
+    "Prompt" text NOT NULL,
+    "ChosenResponse" text NOT NULL,
+    "RejectedResponse" text NOT NULL,
+    "Source" character varying(80) NOT NULL,
+    "PreferenceStrength" real,
+    "IsUsedInTraining" boolean NOT NULL,
+    "UsedInTrainingAt" timestamp with time zone,
+    "TrainingBatchId" text,
+    "CreatedAt" timestamp with time zone NOT NULL,
+    "UpdatedAt" timestamp with time zone NOT NULL,
+    "IsDeleted" boolean NOT NULL,
+    "DeletedAt" timestamp with time zone
+);
+
 
 CREATE TABLE "CraftDomains" (
     "Id" uuid NOT NULL,
@@ -149,6 +168,49 @@ CREATE TABLE "Users" (
     "IsDeleted" boolean NOT NULL,
     "DeletedAt" timestamp with time zone,
     CONSTRAINT "PK_Users" PRIMARY KEY ("Id")
+);
+
+CREATE TABLE agency_extensions (
+    "Id" uuid PRIMARY KEY,
+    "Key" character varying(80) NOT NULL,
+    "DisplayName" character varying(120) NOT NULL,
+    "BaseUrl" character varying(2000),
+    "RouterPath" character varying(200) NOT NULL,
+    "SchemaPath" character varying(200) NOT NULL,
+    "MetadataJson" character varying(4000),
+    "IsEnabled" boolean NOT NULL,
+    "IsAgencyExtension" boolean NOT NULL,
+    "LastHealthyAt" timestamp with time zone,
+    "CreatedAt" timestamp with time zone NOT NULL,
+    "UpdatedAt" timestamp with time zone NOT NULL,
+    "IsDeleted" boolean NOT NULL,
+    "DeletedAt" timestamp with time zone
+);
+
+CREATE TABLE user_identity_profiles (
+    "Id" uuid PRIMARY KEY,
+    "UserId" uuid NOT NULL,
+    "PreferredName" character varying(120),
+    "LegalName" character varying(120),
+    "Alias" character varying(120),
+    "Notes" character varying(2000),
+    "UsePreferredName" boolean NOT NULL,
+    "CreatedAt" timestamp with time zone NOT NULL,
+    "UpdatedAt" timestamp with time zone NOT NULL,
+    "IsDeleted" boolean NOT NULL,
+    "DeletedAt" timestamp with time zone
+);
+
+CREATE TABLE system_identity_records (
+    "Id" uuid PRIMARY KEY,
+    "Key" character varying(120) NOT NULL,
+    "Value" character varying(2000) NOT NULL,
+    "Description" character varying(500),
+    "IsLocked" boolean NOT NULL,
+    "CreatedAt" timestamp with time zone NOT NULL,
+    "UpdatedAt" timestamp with time zone NOT NULL,
+    "IsDeleted" boolean NOT NULL,
+    "DeletedAt" timestamp with time zone
 );
 
 
@@ -511,6 +573,152 @@ CREATE INDEX "IX_UserCraftSkillScore_UserCraftProfileId" ON "UserCraftSkillScore
 
 
 CREATE INDEX "IX_UserCraftSkillScore_UserId" ON "UserCraftSkillScore" ("UserId");
+
+CREATE UNIQUE INDEX "IX_agency_extensions_key" ON agency_extensions ("Key");
+
+
+CREATE UNIQUE INDEX "IX_user_identity_profiles_userid" ON user_identity_profiles ("UserId");
+
+
+CREATE UNIQUE INDEX "IX_system_identity_records_key" ON system_identity_records ("Key");
+
+
+CREATE INDEX "IX_agency_extensions_enabled_key" ON agency_extensions ("IsEnabled", "Key");
+
+
+CREATE INDEX "IX_assistant_conversations_user_deleted_lastmessage" ON assistant_conversations ("UserId", "IsDeleted", "LastMessageAt" DESC);
+
+
+CREATE INDEX "IX_assistant_messages_conversation_deleted_created" ON assistant_messages ("ConversationId", "IsDeleted", "CreatedAt");
+
+
+CREATE INDEX "IX_assistant_messages_conversation_role_deleted_created" ON assistant_messages ("ConversationId", "Role", "IsDeleted", "CreatedAt" DESC);
+
+
+CREATE INDEX "IX_assistant_feedback_training_queue" ON assistant_feedback ("IsUsedInTraining", "IsDeleted", "CreatedAt");
+
+
+CREATE INDEX "IX_assistant_learning_samples_status_deleted_created" ON assistant_learning_samples ("Status", "IsDeleted", "CreatedAt");
+
+
+CREATE INDEX "IX_assistant_learning_samples_message_deleted_created" ON assistant_learning_samples ("MessageId", "IsDeleted", "CreatedAt" DESC);
+
+
+CREATE INDEX "IX_assistant_preference_samples_training_queue" ON assistant_preference_samples ("IsUsedInTraining", "IsDeleted", "CreatedAt");
+
+
+CREATE INDEX "IX_assistant_preference_samples_conversation_deleted_created" ON assistant_preference_samples ("ConversationId", "IsDeleted", "CreatedAt" DESC);
+
+
+CREATE INDEX "IX_assistant_preference_samples_user_deleted_created" ON assistant_preference_samples ("UserId", "IsDeleted", "CreatedAt" DESC);
+
+
+-- Media agent session persistence
+CREATE TABLE media_agent_sessions (
+    "Id"                 uuid PRIMARY KEY,
+    "SessionRef"         character varying(80) NOT NULL,
+    "Platform"           integer NOT NULL,
+    "UserId"             uuid NOT NULL,
+    "ExternalSessionRef" character varying(200),
+    "ExtensionKey"       character varying(80) NOT NULL DEFAULT 'wiseravenshare',
+    "Status"             integer NOT NULL DEFAULT 0,
+    "TurnCount"          integer NOT NULL DEFAULT 0,
+    "HistoryJson"        text NOT NULL DEFAULT '[]',
+    "EndedAt"            timestamp with time zone,
+    "CreatedAt"          timestamp with time zone NOT NULL,
+    "UpdatedAt"          timestamp with time zone NOT NULL,
+    "IsDeleted"          boolean NOT NULL,
+    "DeletedAt"          timestamp with time zone
+);
+
+
+CREATE TABLE media_agent_turns (
+    "Id"              uuid PRIMARY KEY,
+    "SessionId"       uuid NOT NULL,
+    "TurnIndex"       integer NOT NULL,
+    "UserInput"       text NOT NULL,
+    "AssistantText"   text,
+    "ToolCallsJson"   jsonb,
+    "ToolResultsJson" jsonb,
+    "HasError"        boolean NOT NULL,
+    "ErrorMessage"    character varying(2000),
+    "LatencyMs"       integer NOT NULL,
+    "CreatedAt"       timestamp with time zone NOT NULL,
+    "UpdatedAt"       timestamp with time zone NOT NULL,
+    "IsDeleted"       boolean NOT NULL,
+    "DeletedAt"       timestamp with time zone,
+    CONSTRAINT "FK_media_agent_turns_session" FOREIGN KEY ("SessionId")
+        REFERENCES media_agent_sessions ("Id") ON DELETE CASCADE
+);
+
+
+CREATE UNIQUE INDEX "IX_media_agent_sessions_sessionref" ON media_agent_sessions ("SessionRef");
+
+
+CREATE INDEX "IX_media_agent_sessions_user_status_created" ON media_agent_sessions ("UserId", "Status", "CreatedAt" DESC);
+
+
+CREATE INDEX "IX_media_agent_sessions_externalref_extension" ON media_agent_sessions ("ExternalSessionRef", "ExtensionKey") WHERE "ExternalSessionRef" IS NOT NULL;
+
+
+CREATE INDEX "IX_media_agent_turns_session_index" ON media_agent_turns ("SessionId", "TurnIndex");
+
+
+-- Website actions bridge persistence
+CREATE TABLE karaoke_tracks (
+    "Id"        uuid PRIMARY KEY,
+    "Title"     character varying(160) NOT NULL,
+    "Artist"    character varying(160),
+    "TrackUrl"  character varying(2000),
+    "Source"    character varying(80) NOT NULL DEFAULT 'karaoke_tracks',
+    "CreatedAt" timestamp with time zone NOT NULL,
+    "UpdatedAt" timestamp with time zone NOT NULL,
+    "IsDeleted" boolean NOT NULL,
+    "DeletedAt" timestamp with time zone
+);
+
+
+CREATE TABLE karaoke_song_files (
+    "Id"          uuid PRIMARY KEY,
+    "OwnerUserId" uuid NOT NULL,
+    "Title"       character varying(160) NOT NULL,
+    "Artist"      character varying(160),
+    "FileUrl"     character varying(2000) NOT NULL,
+    "IsPublic"    boolean NOT NULL DEFAULT false,
+    "CreatedAt"   timestamp with time zone NOT NULL,
+    "UpdatedAt"   timestamp with time zone NOT NULL,
+    "IsDeleted"   boolean NOT NULL,
+    "DeletedAt"   timestamp with time zone
+);
+
+
+CREATE TABLE live_stream_sessions (
+    "Id"          uuid PRIMARY KEY,
+    "OwnerUserId" uuid NOT NULL,
+    "StreamTitle" character varying(160) NOT NULL DEFAULT '',
+    "Scene"       character varying(80) NOT NULL DEFAULT 'default',
+    "IsLive"      boolean NOT NULL DEFAULT false,
+    "MicMuted"    boolean NOT NULL DEFAULT false,
+    "CreatedAt"   timestamp with time zone NOT NULL,
+    "UpdatedAt"   timestamp with time zone NOT NULL,
+    "IsDeleted"   boolean NOT NULL,
+    "DeletedAt"   timestamp with time zone
+);
+
+
+CREATE INDEX "IX_karaoke_tracks_title" ON karaoke_tracks ("Title");
+
+
+CREATE INDEX "IX_karaoke_tracks_artist" ON karaoke_tracks ("Artist");
+
+
+CREATE INDEX "IX_karaoke_song_files_owner_public_created" ON karaoke_song_files ("OwnerUserId", "IsPublic", "CreatedAt" DESC);
+
+
+CREATE INDEX "IX_karaoke_song_files_title" ON karaoke_song_files ("Title");
+
+
+CREATE INDEX "IX_live_stream_sessions_owner_live_updated" ON live_stream_sessions ("OwnerUserId", "IsLive", "UpdatedAt" DESC);
 
 
 

@@ -30,31 +30,69 @@ public class AssistantHub : Hub
 
     public async Task SendText(Guid conversationId, string text, bool voiceReply)
     {
-        await foreach (var evt in _orchestrator.StreamAsync(conversationId, Context.User!.GetUserId(), text))
+        var userId = Context.User!.GetUserId();
+        try
         {
-            await Clients.Caller.SendAsync("chunk", evt);
+            await foreach (var evt in _orchestrator.StreamAsync(conversationId, userId, text))
+            {
+                await Clients.Caller.SendAsync("chunk", evt);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "AssistantHub.SendText failed for conversation {ConversationId}", conversationId);
+            await Clients.Caller.SendAsync("chunk", new
+            {
+                type = "error",
+                error = "assistant_unavailable",
+                delta = (string?)null,
+                message = (object?)null
+            });
+            return;
         }
 
         if (voiceReply)
         {
-            var last = await GetLastAssistantMessageAsync(conversationId);
-            if (last != null)
+            try
             {
-                var ttsResult = await _tts.SynthesizeAsync(last.Content, "alloy");
-                await Clients.Caller.SendAsync("audio", Convert.ToBase64String(ttsResult.Audio), ttsResult.MimeType);
+                var last = await GetLastAssistantMessageAsync(conversationId);
+                if (last != null)
+                {
+                    var ttsResult = await _tts.SynthesizeAsync(last.Content, "alloy");
+                    await Clients.Caller.SendAsync("audio", Convert.ToBase64String(ttsResult.Audio), ttsResult.MimeType);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "TTS synthesis failed for conversation {ConversationId}", conversationId);
             }
         }
     }
 
     public async Task SendAudio(Guid conversationId, string base64Audio, string mimeType)
     {
-        using var ms = new MemoryStream(Convert.FromBase64String(base64Audio));
-        var stt = await _stt.TranscribeAsync(ms, mimeType);
-        await Clients.Caller.SendAsync("transcript", stt.Text);
-
-        await foreach (var evt in _orchestrator.StreamAsync(conversationId, Context.User!.GetUserId(), stt.Text, true))
+        var userId = Context.User!.GetUserId();
+        try
         {
-            await Clients.Caller.SendAsync("chunk", evt);
+            using var ms = new MemoryStream(Convert.FromBase64String(base64Audio));
+            var stt = await _stt.TranscribeAsync(ms, mimeType);
+            await Clients.Caller.SendAsync("transcript", stt.Text);
+
+            await foreach (var evt in _orchestrator.StreamAsync(conversationId, userId, stt.Text, true))
+            {
+                await Clients.Caller.SendAsync("chunk", evt);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "AssistantHub.SendAudio failed for conversation {ConversationId}", conversationId);
+            await Clients.Caller.SendAsync("chunk", new
+            {
+                type = "error",
+                error = "assistant_unavailable",
+                delta = (string?)null,
+                message = (object?)null
+            });
         }
     }
 

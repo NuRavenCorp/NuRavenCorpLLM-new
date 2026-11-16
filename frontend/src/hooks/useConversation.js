@@ -53,10 +53,19 @@ export function useConversation(conversationId) {
       }
       await connRef.current.invoke('SendText', conversationId, prompt, false);
     } catch (err) {
-      const { data } = await api.post(`${endpoints.conversations}/${conversationId}/messages`, { text: prompt, isVoice: false });
-      setDone({ message: data });
-      setStreaming(false);
-      setEvents((e) => [...e, { type: 'fallback', data: err }]);
+      try {
+        const { data } = await api.post(`${endpoints.conversations}/${conversationId}/messages`, { text: prompt, isVoice: false });
+        setDone({ message: data });
+        setStreaming(false);
+        setEvents((e) => [...e, { type: 'fallback', data: err }]);
+      } catch (fallbackErr) {
+        setStreaming(false);
+        const message =
+          fallbackErr?.response?.data?.message ||
+          fallbackErr?.message ||
+          'Message send failed';
+        throw new Error(message);
+      }
     }
   }, [conversationId]);
 
