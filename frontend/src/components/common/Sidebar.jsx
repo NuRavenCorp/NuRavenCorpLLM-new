@@ -8,7 +8,8 @@ const nav = [
   { to: '/knowledge', label: 'Knowledge', icon: FiBook },
   { to: '/ingestion', label: 'Ingestion', icon: FiDownloadCloud },
   { to: '/craft', label: 'Craft', icon: FiFeather },
-  { to: '/models', label: 'Models', icon: FiCpu },
+  // Keep /models route for compatibility while shifting language to provider-agnostic inference.
+  { to: '/models', label: 'Inference', icon: FiCpu },
   { to: '/learning', label: 'Learning', icon: FiTrendingUp },
   { to: '/analytics', label: 'Analytics', icon: FiBarChart2 },
   { to: '/clients', label: 'Clients', icon: FiUsers },
