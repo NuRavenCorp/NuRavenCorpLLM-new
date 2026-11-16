@@ -155,6 +155,10 @@ builder.Services.AddSingleton<IDataQueryRepository, InMemoryDataQueryRepository>
 builder.Services.AddSingleton<IDataSourceRegistryRepository, InMemoryDataSourceRegistryRepository>();
 builder.Services.AddSingleton<IDataQueryTemplateRepository, InMemoryDataQueryTemplateRepository>();
 
+// Read-only access to the WiseRavenShare PostgreSQL database.
+// Falls back gracefully when the connection string is not configured.
+builder.Services.AddSingleton<IWiseRavenShareDb, WiseRavenShareDb>();
+
 builder.Services.AddHttpClient<OpenAiClient>();
 builder.Services.AddScoped<ILlmGateway>(sp => sp.GetRequiredService<OpenAiClient>());
 builder.Services.AddScoped<IPgVectorStore, PgVectorStore>();
@@ -177,8 +181,7 @@ builder.Services.AddScoped<IDataSourceAdapter, PlannerDataSource>();
 builder.Services.AddScoped<IDataSourceAdapter, CurrencyDataSource>();
 builder.Services.AddScoped<IDataSourceAdapter, TruthDataSource>();
 builder.Services.AddScoped<IDataSourceAdapter, CollaborationDataSource>();
-builder.Services.AddScoped<IDataSourceAdapter, UsersDataSource>();
-builder.Services.AddScoped<IChatterLearningService, ChatterLearningService>();
+builder.Services.AddScoped<IDataSourceAdapter, UsersDataSource>();builder.Services.AddScoped<IChatterLearningService, ChatterLearningService>();
 builder.Services.AddScoped<IFeedbackLearningService, FeedbackLearningService>();
 
 builder.Services.AddHostedService<AiDataSeedService>();

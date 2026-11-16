@@ -1,3 +1,5 @@
+using NuRavenCorpLLM.Infrastructure.Data;
+
 namespace NuRavenCorpLLM.Entities.Ai.DataSources;
 
 public class VideosDataSource : IDataSourceAdapter
@@ -72,12 +74,85 @@ public class CollaborationDataSource : IDataSourceAdapter
 
 public class UsersDataSource : IDataSourceAdapter
 {
+    private readonly IWiseRavenShareDb _db;
+
+    public UsersDataSource(IWiseRavenShareDb db) => _db = db;
+
     public string Key => "users";
     public string DisplayName => "Users";
     public string[] Capabilities => new[] { "count", "trend", "time_series", "compare", "distribution" };
     public string[] Metrics => new[] { "signups", "active", "retention", "verified" };
     public string[] Dimensions => new[] { "day", "region", "tier" };
-    public Task<DataResult> QueryAsync(DataQuerySpec spec, CancellationToken ct = default) => Task.FromResult(SyntheticDataSourceBuilder.Build(Key, DisplayName, spec));
+
+    public async Task<DataResult> QueryAsync(DataQuerySpec spec, CancellationToken ct = default)
+    {
+        if (!_db.IsAvailable)
+            return SyntheticDataSourceBuilder.Build(Key, DisplayName, spec);
+
+        try
+        {
+            return await QueryRealAsync(spec, ct);
+        }
+        catch
+        {
+            return SyntheticDataSourceBuilder.Build(Key, DisplayName, spec);
+        }
+    }
+
+    private async Task<DataResult> QueryRealAsync(DataQuerySpec spec, CancellationToken ct)
+    {
+        var from = spec.From ?? DateTime.UtcNow.AddDays(-30);
+        var to   = spec.To   ?? DateTime.UtcNow;
+        var result = new DataResult { SourceKey = Key, Metric = spec.Metric ?? "signups", Dimension = spec.Dimension ?? "day" };
+
+        await using var conn = await _db.OpenAsync(ct);
+
+        switch (spec.Intent)
+        {
+            case "time_series":
+            case "trend":
+            {
+                // AspNetUsers is the ASP.NET Identity table; "CreatedAt" is a custom column.
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = """
+                    SELECT date_trunc('day', "CreatedAt") AS day, COUNT(*) AS cnt
+                    FROM "AspNetUsers"
+                    WHERE "CreatedAt" >= @from
+                      AND "CreatedAt" <  @to
+                    GROUP BY 1
+                    ORDER BY 1
+                    """;
+                cmd.Parameters.AddWithValue("from", from);
+                cmd.Parameters.AddWithValue("to",   to);
+                await using var reader = await cmd.ExecuteReaderAsync(ct);
+                var points = new List<DataPoint>();
+                while (await reader.ReadAsync(ct))
+                    points.Add(new DataPoint(reader.GetDateTime(0).ToString("yyyy-MM-dd"), (int)reader.GetInt64(1)));
+                result.Points       = points;
+                result.RowsReturned = points.Count;
+                result.Total        = points.Sum(p => p.Value);
+                result.Summary      = $"User signups trend: {points.Count} days.";
+                break;
+            }
+
+            default:
+            {
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = """
+                    SELECT COUNT(*) FROM "AspNetUsers"
+                    WHERE "CreatedAt" >= @from AND "CreatedAt" < @to
+                    """;
+                cmd.Parameters.AddWithValue("from", from);
+                cmd.Parameters.AddWithValue("to",   to);
+                result.Total        = Convert.ToInt32(await cmd.ExecuteScalarAsync(ct));
+                result.RowsReturned = 1;
+                result.Summary      = $"New users: {result.Total:n0}.";
+                break;
+            }
+        }
+
+        return result;
+    }
 }
 
 internal static class SyntheticDataSourceBuilder
