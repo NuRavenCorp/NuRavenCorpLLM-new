@@ -30,7 +30,8 @@ public interface IAssistantOrchestrator
         bool isVoice = false, CancellationToken ct = default);
 
     Task<AssistantConversation> CreateConversationAsync(
-        Guid userId, string? title = null, AssistantPersona persona = AssistantPersona.Default);
+        Guid userId, string? title = null, AssistantPersona persona = AssistantPersona.Default,
+        string? systemPromptOverride = null);
 
     Task SubmitFeedbackAsync(Guid messageId, Guid userId, FeedbackVote vote,
         int? rating, string? comment, string? corrected);
@@ -124,13 +125,14 @@ public class AssistantOrchestrator : IAssistantOrchestrator
     }
 
     public async Task<AssistantConversation> CreateConversationAsync(
-        Guid userId, string? title, AssistantPersona persona)
+        Guid userId, string? title, AssistantPersona persona, string? systemPromptOverride = null)
     {
         var conv = new AssistantConversation
         {
             UserId = userId,
             Title = title ?? "New conversation",
             Persona = persona,
+            SystemPromptOverride = string.IsNullOrWhiteSpace(systemPromptOverride) ? null : systemPromptOverride.Trim(),
             LastMessageAt = DateTime.UtcNow
         };
         await _convRepo.AddAsync(conv);
@@ -178,7 +180,10 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         // 4. Build prompt
         var history = BuildHistoryMessages(conv.Messages, _opts.MaxHistoryMessages, userText);
 
-        var basePrompt = string.IsNullOrWhiteSpace(_opts.SystemPrompt) ? _opts.DefaultSystemPrompt : _opts.SystemPrompt;
+        // If the conversation has a SystemPromptOverride (e.g. set by Gideon), use it as the base
+        var basePrompt = !string.IsNullOrWhiteSpace(conv.SystemPromptOverride)
+            ? conv.SystemPromptOverride
+            : (string.IsNullOrWhiteSpace(_opts.SystemPrompt) ? _opts.DefaultSystemPrompt : _opts.SystemPrompt);
         var systemPrompt = _persona.BuildSystemPrompt(conv.Persona, basePrompt);
         var shouldUseNameThisReply = ShouldUsePreferredNameThisReply(conversationId, userId, conv.MessageCount);
         systemPrompt += "\n\n" + await BuildIdentityProtocolPromptAsync(userId, shouldUseNameThisReply, ct);

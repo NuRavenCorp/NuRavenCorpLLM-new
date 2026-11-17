@@ -54,7 +54,8 @@ public class AssistantController : ControllerBase
         var conv = await _orchestrator.CreateConversationAsync(
             userId,
             dto.Title,
-            Enum.TryParse<AssistantPersona>(dto.Persona, true, out var p) ? p : AssistantPersona.Default);
+            Enum.TryParse<AssistantPersona>(dto.Persona, true, out var p) ? p : AssistantPersona.Default,
+            dto.SystemPromptOverride);
         return Ok(ToConversationDto(conv));
     }
 
@@ -372,7 +373,7 @@ public class AssistantController : ControllerBase
             message.IsDeleted,
             message.DeletedAt);
 
-    public record CreateConversationDto(string? Title, string? Persona);
+    public record CreateConversationDto(string? Title, string? Persona, string? SystemPromptOverride);
     public record SendMessageDto(string Text, bool IsVoice = false);
     public record SpeakDto(string Text, string? VoiceId);
     public record FeedbackDto(string Vote, int? Rating, string? Comment, string? CorrectedResponse);
