@@ -1,8 +1,0 @@
-{
-  "total": 2400,
-  "train": 2280,
-  "val": 120,
-  "seed": 42,
-  "output_train": "data\\finetune_persona_sft\\combined_train.jsonl",
-  "output_val": "data\\finetune_persona_sft\\combined_val.jsonl"
-}
