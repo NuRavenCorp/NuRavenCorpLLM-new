@@ -52,13 +52,21 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                     || path.StartsWithSegments("/hubs/agency")
                     || path.StartsWithSegments("/hubs/media-agent")
                     || path.StartsWithSegments("/hubs/notifications")
-                    || path.StartsWithSegments("/hubs/media"))
+                    || path.StartsWithSegments("/hubs/media")
+                    || path.StartsWithSegments("/hubs/ai-control"))
                 {
-                    var accessToken = context.Request.Query["access_token"];
-                    if (!string.IsNullOrWhiteSpace(accessToken))
+                    // SignalR JS client sends the token as a query param for
+                    // WebSocket transport and as a Bearer header for HTTP transports.
+                    var accessToken = context.Request.Query["access_token"].ToString();
+                    if (string.IsNullOrWhiteSpace(accessToken))
                     {
-                        context.Token = accessToken;
+                        // Fall back to Authorization header (long-polling / SSE transport).
+                        var authHeader = context.Request.Headers.Authorization.ToString();
+                        if (authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                            accessToken = authHeader["Bearer ".Length..].Trim();
                     }
+                    if (!string.IsNullOrWhiteSpace(accessToken))
+                        context.Token = accessToken;
                 }
 
                 return Task.CompletedTask;
@@ -85,6 +93,7 @@ builder.Services.AddCors(options =>
                 "https://wiseravenstream.com",
                 "https://www.wiseravenstream.com",
                 "https://wiseravenstream-7gnwq.ondigitalocean.app",
+                "https://gideon.wiserraven.org",
                 "https://wiseravenshare.com",
                 "https://www.wiseravenshare.com",
                 "https://wiseravenshare-hlklu.ondigitalocean.app",
