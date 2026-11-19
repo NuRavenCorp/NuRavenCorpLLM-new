@@ -94,12 +94,15 @@ services:
     scope: RUN_TIME
     type: SECRET
     value: ${WISERAVENSHARE_STREAM_API_KEY}
-  - key: OpenAI__Model
+  - key: OpenAI__ChatModel
     scope: RUN_TIME
     value: gpt-4o-mini
   - key: OpenAI__EmbeddingModel
     scope: RUN_TIME
     value: text-embedding-3-small
+  - key: OpenAI__RequestTimeoutSeconds
+    scope: RUN_TIME
+    value: "20"
   - key: FolderKnowledge__RootPath
     scope: RUN_TIME
     value: /data/sites
@@ -110,7 +113,7 @@ services:
     scope: RUN_TIME
     value: "15"
   github:
-    branch: main
+    branch: master
     deploy_on_push: true
     repo: NuRavenCorp/NuRavenCorpLLM
   health_check:
@@ -129,7 +132,7 @@ static_sites:
 - build_command: npm ci && npm run build
   catchall_document: index.html
   github:
-    branch: main
+    branch: master
     deploy_on_push: true
     repo: NuRavenCorp/NuRavenCorpLLM
   name: nuravencorpllm-client
