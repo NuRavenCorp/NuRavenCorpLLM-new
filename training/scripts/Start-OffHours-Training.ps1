@@ -8,6 +8,14 @@ $maxSteps = 500
 $scriptPath = ".\train_coder_qlora.py"
 $logDir = Join-Path $repoRoot "training\logs"
 
+# CUDA 13.5 / RTX 4000 Turing — set before spawning python subprocess
+$env:CUDA_PATH             = 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.5'
+$env:CUDA_HOME             = 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.5'
+$env:TORCH_CUDA_ARCH_LIST  = '7.5'
+$env:BNB_CUDA_VERSION      = '135'
+$env:CUDA_VISIBLE_DEVICES  = '0'
+$env:PATH                  = "$($env:CUDA_PATH)\bin;$($env:CUDA_PATH)\libnvvp;$($env:PATH)"
+
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 
 function Get-LatestCheckpointPath {

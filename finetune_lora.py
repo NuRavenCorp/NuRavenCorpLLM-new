@@ -33,8 +33,10 @@ import os
 import sys
 from pathlib import Path
 
-
-def build_alpaca_prompt(instruction: str, input_text: str = "", output: str = "") -> str:
+# CUDA 13.5 / RTX 4000 Turing (SM 7.5)
+os.environ.setdefault("TORCH_CUDA_ARCH_LIST", "7.5")
+os.environ.setdefault("BNB_CUDA_VERSION", "135")
+os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")(instruction: str, input_text: str = "", output: str = "") -> str:
     """Format a single example in Alpaca instruction format."""
     if input_text.strip():
         prompt = (

@@ -37,6 +37,13 @@ os.environ.setdefault("WANDB_DISABLED", "1")
 os.environ.setdefault("WANDB_MODE", "disabled")
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
+# CUDA 13.5 / RTX 4000 Turing (SM 7.5) — target only this arch to skip multi-arch compilation
+os.environ.setdefault("TORCH_CUDA_ARCH_LIST", "7.5")
+# bitsandbytes version flag for CUDA 13.5
+os.environ.setdefault("BNB_CUDA_VERSION", "135")
+# Use GPU 0 only
+os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
+
 import torch
 
 # ============================================================
