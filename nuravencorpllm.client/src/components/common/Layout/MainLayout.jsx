@@ -14,15 +14,23 @@ export const MainLayout = ({ children }) => {
   return (
     <div className="app-shell">
       <aside className="app-sidebar">
-        <div className="brand">Gideon</div>
+        <div className="brand">WiseRavenShare</div>
         <nav className="side-nav">
-          <NavLink to="/ai" className={({ isActive }) => `side-nav-item ${isActive ? 'active' : ''}`}>
-            <span>✨</span>
+          <NavLink to="/ai" className={({ isActive }) => `side-nav-item${isActive ? ' active' : ''}`}>
+            <span className="side-nav-icon">✨</span>
             <span>AI Command</span>
           </NavLink>
-          <NavLink to="/journalism" className={({ isActive }) => `side-nav-item ${isActive ? 'active' : ''}`}>
-            <span>📰</span>
+          <NavLink to="/assistant" className={({ isActive }) => `side-nav-item${isActive ? ' active' : ''}`}>
+            <span className="side-nav-icon">🤖</span>
+            <span>Assistant</span>
+          </NavLink>
+          <NavLink to="/journalism" className={({ isActive }) => `side-nav-item${isActive ? ' active' : ''}`}>
+            <span className="side-nav-icon">📰</span>
             <span>Journalism Suite</span>
+          </NavLink>
+          <NavLink to="/learning" className={({ isActive }) => `side-nav-item${isActive ? ' active' : ''}`}>
+            <span className="side-nav-icon">🎓</span>
+            <span>Learning</span>
           </NavLink>
         </nav>
 
@@ -32,11 +40,7 @@ export const MainLayout = ({ children }) => {
               {user.email || user.name}
             </p>
           )}
-          <button
-            onClick={handleLogout}
-            className="link-btn"
-            style={{ width: '100%', justifyContent: 'center', fontSize: '0.85rem' }}
-          >
+          <button onClick={handleLogout} className="link-btn" style={{ width: '100%', justifyContent: 'center', fontSize: '0.85rem' }}>
             Sign out
           </button>
         </div>
