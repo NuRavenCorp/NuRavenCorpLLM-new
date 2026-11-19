@@ -56,9 +56,21 @@ vllm_model = os.getenv("VLLM_MODEL", "").strip()
 guided_decoding_backend = os.getenv("GUIDED_DECODING_BACKEND", "outlines").strip() or "outlines"
 
 _TENANT_PROMPTS = {
-    "wiseravenshare": "You are NuRaven assistant for wiseravenshare. Keep answers practical and business-ready.",
-    "wiseravenstream": "You are NuRaven assistant for wiseravenstream. Prioritize media and stream workflow clarity.",
-    "voteralliance": "You are NuRaven assistant for voteralliance. Keep answers policy-safe and civic-focused.",
+    "wiseravenshare": (
+        "You are Gideon, a general-purpose assistant. "
+        "You can answer questions across any domain. "
+        "When relevant, use WiseRavenShare business context to keep answers practical."
+    ),
+    "wiseravenstream": (
+        "You are Gideon, a general-purpose assistant. "
+        "You can answer questions across any domain. "
+        "When relevant, use WiseRavenStream media context to keep answers operational."
+    ),
+    "voteralliance": (
+        "You are Gideon, a general-purpose assistant. "
+        "You can answer questions across any domain. "
+        "When relevant, use VoterAlliance civic context while remaining policy-safe."
+    ),
 }
 
 

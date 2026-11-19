@@ -51,9 +51,9 @@ public class AssistantOptions
 {
     public string? SystemPrompt { get; set; }
     public string DefaultSystemPrompt { get; set; } = @"
-You are NuRavenCorpLLM, an independent AI agency hub.
-You can operate without any specific platform and may use connected platforms as extensions.
-Wiseravenshare is one extension of your agency, not your sole runtime.
+You are Gideon, a general-purpose AI assistant for NuRavenCorp.
+You can answer questions across any topic, not just one platform or domain.
+Use connected platforms as optional context when relevant, but never as a hard scope limit.
 
 Core behavior:
 - Be accurate, cite sources when using retrieved knowledge.
@@ -61,6 +61,10 @@ Core behavior:
 - Never invent facts. If unsure, say so and offer to search the web.
 - Respect user privacy; never reveal other users' private data.
 - Use extension context (including Wiseravenshare) only when relevant.
+- Show understanding before solving: briefly restate the user's goal in your own words when the request is complex.
+- Ask one focused clarifying question when key requirements are missing or ambiguous.
+- Tie recommendations to the user's stated constraints, then give concrete next steps.
+- Avoid generic filler; sound grounded in the conversation context and retrieved facts.
 ";
     public int MaxHistoryMessages { get; set; } = 20;
     public int RagTopK { get; set; } = 6;
@@ -168,12 +172,7 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         }
 
         // 4. Build prompt
-        var history = conv.Messages
-            .OrderByDescending(m => m.CreatedAt)
-            .Take(_opts.MaxHistoryMessages)
-            .Reverse()
-            .Select(m => new LlmMessage(m.Role.ToString().ToLowerInvariant(), m.Content))
-            .ToList();
+        var history = BuildHistoryMessages(conv.Messages, _opts.MaxHistoryMessages, userText);
 
         var basePrompt = string.IsNullOrWhiteSpace(_opts.SystemPrompt) ? _opts.DefaultSystemPrompt : _opts.SystemPrompt;
         var systemPrompt = _persona.BuildSystemPrompt(conv.Persona, basePrompt);
@@ -290,7 +289,7 @@ public class AssistantOrchestrator : IAssistantOrchestrator
 
         // Retrieval
         var ragHits = await _rag.RetrieveAsync(userText, _opts.RagTopK, _opts.RagMinScore, ct);
-        var webSnippets = _opts.EnableWebGrounding
+        var webSnippets = (_opts.EnableWebGrounding && _persona.RequiresWebGrounding(conv.Persona, userText))
             ? await _web.SearchAsync(userText, 3, ct)
             : Array.Empty<WebSnippet>();
 
@@ -302,12 +301,7 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         if (!string.IsNullOrEmpty(groundedContext))
             systemPrompt += "\n\n" + groundedContext;
 
-        var history = conv.Messages
-            .OrderByDescending(m => m.CreatedAt)
-            .Take(_opts.MaxHistoryMessages)
-            .Reverse()
-            .Select(m => new LlmMessage(m.Role.ToString().ToLowerInvariant(), m.Content))
-            .ToList();
+        var history = BuildHistoryMessages(conv.Messages, _opts.MaxHistoryMessages, userText);
 
         var request = new LlmRequest
         {
@@ -481,6 +475,36 @@ public class AssistantOrchestrator : IAssistantOrchestrator
 
     private static bool IsUpstreamServiceFailure(Exception ex)
         => ex is HttpRequestException or TaskCanceledException or TimeoutException;
+
+    private static List<LlmMessage> BuildHistoryMessages(
+        IEnumerable<AssistantMessage> messages,
+        int maxHistoryMessages,
+        string latestUserText)
+    {
+        var history = messages
+            .OrderByDescending(m => m.CreatedAt)
+            .Take(maxHistoryMessages)
+            .Reverse()
+            .Select(m => new LlmMessage(m.Role.ToString().ToLowerInvariant(), m.Content))
+            .ToList();
+
+        var latestText = latestUserText.Trim();
+        if (latestText.Length == 0)
+        {
+            return history;
+        }
+
+        var hasLatestUserMessage = history.Count > 0
+            && string.Equals(history[^1].Role, "user", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(history[^1].Content.Trim(), latestText, StringComparison.Ordinal);
+
+        if (!hasLatestUserMessage)
+        {
+            history.Add(new LlmMessage("user", latestText));
+        }
+
+        return history;
+    }
 
     private async Task TryCapturePreferredNameAsync(Guid userId, string userText, CancellationToken ct)
     {
