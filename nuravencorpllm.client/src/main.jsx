@@ -3,10 +3,8 @@ import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'react-hot-toast';
-import App from '@frontend/App';
-import { AuthProvider } from '@frontend/contexts/AuthContext';
-import { ThemeProvider } from '@frontend/contexts/ThemeContext';
-import '@frontend/styles/global.css';
+import App from './App';
+import './App.css';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -22,24 +20,20 @@ ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <BrowserRouter>
       <QueryClientProvider client={queryClient}>
-        <ThemeProvider>
-          <AuthProvider>
-            <App />
-            <Toaster
-              position="top-right"
-              toastOptions={{
-                style: {
-                  background: 'var(--surface-2)',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--border)',
-                  borderRadius: '12px',
-                  padding: '12px 16px',
-                  fontSize: '14px',
-                },
-              }}
-            />
-          </AuthProvider>
-        </ThemeProvider>
+        <App />
+        <Toaster
+          position="top-right"
+          toastOptions={{
+            style: {
+              background: 'rgba(18, 21, 34, 0.95)',
+              color: '#f4f6ff',
+              border: '1px solid rgba(255,255,255,0.15)',
+              borderRadius: '12px',
+              padding: '12px 16px',
+              fontSize: '14px',
+            },
+          }}
+        />
       </QueryClientProvider>
     </BrowserRouter>
   </React.StrictMode>

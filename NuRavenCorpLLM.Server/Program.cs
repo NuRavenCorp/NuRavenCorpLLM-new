@@ -269,6 +269,10 @@ builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.MediaAgent.IA
     NuRavenCorpLLM.Application.Services.MediaAgent.AgentToolExecutor>();
 builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.Contracts.IShareStreamContractService,
     NuRavenCorpLLM.Application.Services.Contracts.ShareStreamContractService>();
+builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.Contracts.INeurocentricPipelineService,
+    NuRavenCorpLLM.Application.Services.Contracts.NeurocentricPipelineService>();
+builder.Services.AddSingleton<NuRavenCorpLLM.Controllers.SpacesMediaRetentionService>();
+builder.Services.AddScoped<NuRavenCorpLLM.Controllers.MediaPipelineService>();
 builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseravenshareControl.IWiseravenshareInputLayer,
     NuRavenCorpLLM.Application.Services.WiseravenshareControl.WiseravenshareInputLayer>();
 builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseravenshareControl.IWiseravenshareReasoningLayer,
