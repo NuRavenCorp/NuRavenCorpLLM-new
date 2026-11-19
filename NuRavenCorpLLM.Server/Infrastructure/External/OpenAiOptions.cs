@@ -32,7 +32,16 @@ public class OpenAiClient
         _logger = logger;
         var baseUrl = _opts.BaseUrl.EndsWith("/", StringComparison.Ordinal) ? _opts.BaseUrl : $"{_opts.BaseUrl}/";
         _http.BaseAddress = new Uri(baseUrl);
-        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _opts.ApiKey);
+
+        var apiKey = _opts.ApiKey?.Trim();
+        if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        }
+        else
+        {
+            _logger.LogWarning("OpenAI API key is empty. Requests will run without Authorization header.");
+        }
     }
 
     public async Task<LlmResponse> ChatAsync(LlmRequest req, CancellationToken ct)

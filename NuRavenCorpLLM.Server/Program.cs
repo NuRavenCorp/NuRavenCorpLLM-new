@@ -172,6 +172,7 @@ builder.Services.PostConfigure<OpenAiOptions>(opts =>
         return;
     }
 
+    // Primary OpenAI-style config from AI:* overrides.
     opts.ChatModel = builder.Configuration["AI:OpenAIModel"] ?? opts.ChatModel;
     if (!string.IsNullOrWhiteSpace(builder.Configuration["AI:OpenAIBaseUrl"]))
     {
@@ -180,6 +181,21 @@ builder.Services.PostConfigure<OpenAiOptions>(opts =>
     if (!string.IsNullOrWhiteSpace(builder.Configuration["AI:OpenAIKey"]))
     {
         opts.ApiKey = builder.Configuration["AI:OpenAIKey"]!;
+    }
+
+    // Backward compatibility for older deployments using OpenAI__Model.
+    if (!string.IsNullOrWhiteSpace(builder.Configuration["OpenAI:Model"]))
+    {
+        opts.ChatModel = builder.Configuration["OpenAI:Model"]!;
+    }
+
+    // Local/self-hosted OpenAI-compatible gateways often don't require a secret key.
+    // If no key is configured and the endpoint isn't api.openai.com, default to "local".
+    var baseUrl = opts.BaseUrl ?? string.Empty;
+    var isOpenAiCloud = baseUrl.Contains("api.openai.com", StringComparison.OrdinalIgnoreCase);
+    if (string.IsNullOrWhiteSpace(opts.ApiKey) && !isOpenAiCloud)
+    {
+        opts.ApiKey = "local";
     }
 });
 builder.Services.Configure<AssistantOptions>(builder.Configuration.GetSection("Assistant"));
@@ -815,3 +831,4 @@ CREATE INDEX IF NOT EXISTS "IX_live_stream_sessions_owner_live_updated"
         db.SaveChanges();
     }
 }
+
