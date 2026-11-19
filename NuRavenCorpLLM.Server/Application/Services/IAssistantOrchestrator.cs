@@ -67,10 +67,11 @@ Core behavior:
 - Avoid generic filler; sound grounded in the conversation context and retrieved facts.
 ";
     public int MaxHistoryMessages { get; set; } = 20;
-    public int RagTopK { get; set; } = 6;
-    public double RagMinScore { get; set; } = 0.35;
+    public int RagTopK { get; set; } = 14;
+    public double RagMinScore { get; set; } = 0.20;
     public bool EnableWebGrounding { get; set; } = true;
     public bool EnableLearning { get; set; } = true;
+    public int MaxResponseTokens { get; set; } = 2048;
 }
 
 public class AssistantOrchestrator : IAssistantOrchestrator
@@ -162,14 +163,17 @@ public class AssistantOrchestrator : IAssistantOrchestrator
             return await SaveBlockedAsync(conversationId, userId);
         }
 
-        // 3. Retrieve context
-        var ragHits = await _rag.RetrieveAsync(userText, _opts.RagTopK, _opts.RagMinScore, ct);
+        // 3. Retrieve context — knowledge base, craft knowledge, and web in parallel
+        var ragTask = _rag.RetrieveAsync(userText, _opts.RagTopK, _opts.RagMinScore, ct);
+        var craftTask = _rag.RetrieveCraftAsync(userText, 4, ct);
+        var webTask = _opts.EnableWebGrounding
+            ? _web.SearchAsync(userText, 5, ct)
+            : Task.FromResult(Array.Empty<WebSnippet>());
 
-        var webSnippets = Array.Empty<WebSnippet>();
-        if (_opts.EnableWebGrounding && _persona.RequiresWebGrounding(conv.Persona, userText))
-        {
-            webSnippets = await _web.SearchAsync(userText, 3, ct);
-        }
+        await Task.WhenAll(ragTask, craftTask, webTask);
+        var ragHits = ragTask.Result;
+        var craftContext = craftTask.Result;
+        var webSnippets = webTask.Result;
 
         // 4. Build prompt
         var history = BuildHistoryMessages(conv.Messages, _opts.MaxHistoryMessages, userText);
@@ -179,7 +183,7 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         var shouldUseNameThisReply = ShouldUsePreferredNameThisReply(conversationId, userId, conv.MessageCount);
         systemPrompt += "\n\n" + await BuildIdentityProtocolPromptAsync(userId, shouldUseNameThisReply, ct);
 
-        var groundedContext = _promptBuilder.BuildContext(ragHits, webSnippets);
+        var groundedContext = _promptBuilder.BuildContext(ragHits, webSnippets, craftContext);
         if (!string.IsNullOrEmpty(groundedContext))
         {
             systemPrompt += "\n\n" + groundedContext;
@@ -190,7 +194,7 @@ public class AssistantOrchestrator : IAssistantOrchestrator
             SystemPrompt = systemPrompt,
             Messages = new[] { new LlmMessage("system", systemPrompt) }.Concat(history).ToList(),
             Temperature = _persona.GetTemperature(conv.Persona),
-            MaxTokens = 1500
+            MaxTokens = _opts.MaxResponseTokens
         };
 
         // 5. Call LLM
@@ -287,13 +291,19 @@ public class AssistantOrchestrator : IAssistantOrchestrator
 
         yield return new AssistantStreamEvent("user_ack", null, ToStreamMessage(userMsg), null);
 
-        // Retrieval
-        var ragHits = await _rag.RetrieveAsync(userText, _opts.RagTopK, _opts.RagMinScore, ct);
-        var webSnippets = (_opts.EnableWebGrounding && _persona.RequiresWebGrounding(conv.Persona, userText))
-            ? await _web.SearchAsync(userText, 3, ct)
-            : Array.Empty<WebSnippet>();
+        // Retrieval — knowledge base, craft knowledge, and web in parallel
+        var ragTask2 = _rag.RetrieveAsync(userText, _opts.RagTopK, _opts.RagMinScore, ct);
+        var craftTask2 = _rag.RetrieveCraftAsync(userText, 4, ct);
+        var webTask2 = _opts.EnableWebGrounding
+            ? _web.SearchAsync(userText, 5, ct)
+            : Task.FromResult(Array.Empty<WebSnippet>());
 
-        var groundedContext = _promptBuilder.BuildContext(ragHits, webSnippets);
+        await Task.WhenAll(ragTask2, craftTask2, webTask2);
+        var ragHits = ragTask2.Result;
+        var craftContext = craftTask2.Result;
+        var webSnippets = webTask2.Result;
+
+        var groundedContext = _promptBuilder.BuildContext(ragHits, webSnippets, craftContext);
         var basePrompt = string.IsNullOrWhiteSpace(_opts.SystemPrompt) ? _opts.DefaultSystemPrompt : _opts.SystemPrompt;
         var systemPrompt = _persona.BuildSystemPrompt(conv.Persona, basePrompt);
         var shouldUseNameThisReply = ShouldUsePreferredNameThisReply(conversationId, userId, conv.MessageCount);
@@ -307,7 +317,8 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         {
             SystemPrompt = systemPrompt,
             Messages = new[] { new LlmMessage("system", systemPrompt) }.Concat(history).ToList(),
-            Temperature = _persona.GetTemperature(conv.Persona)
+            Temperature = _persona.GetTemperature(conv.Persona),
+            MaxTokens = _opts.MaxResponseTokens
         };
 
         var sb = new StringBuilder();

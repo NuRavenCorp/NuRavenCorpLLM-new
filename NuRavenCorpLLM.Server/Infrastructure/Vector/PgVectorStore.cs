@@ -65,7 +65,16 @@ public partial class PgVectorStore : IPgVectorStore
         float[] query, string domain, int topK, CancellationToken ct)
     {
         var vec = "[" + string.Join(',', query.Select(f => f.ToString(System.Globalization.CultureInfo.InvariantCulture))) + "]";
-        var sql = @"
+        // When domain is empty/null, search across all domains.
+        var sql = string.IsNullOrWhiteSpace(domain)
+            ? @"
+            SELECT cp.id, cp.title, cp.body, cp.kind, cp.importance,
+                   1 - (cp.embedding <=> @p0::vector) AS score
+            FROM craft_principles cp
+            WHERE cp.embedding IS NOT NULL
+            ORDER BY cp.embedding <=> @p0::vector
+            LIMIT @p1;"
+            : @"
             SELECT cp.id, cp.title, cp.body, cp.kind, cp.importance,
                    1 - (cp.embedding <=> @p0::vector) AS score
             FROM craft_principles cp
@@ -74,12 +83,20 @@ public partial class PgVectorStore : IPgVectorStore
               AND cp.embedding IS NOT NULL
             ORDER BY cp.embedding <=> @p0::vector
             LIMIT @p2;";
+
         var results = new List<CraftPrincipleHit>();
         using var cmd = _db.Database.GetDbConnection().CreateCommand();
         cmd.CommandText = sql;
         var p0 = cmd.CreateParameter(); p0.ParameterName = "@p0"; p0.Value = vec; cmd.Parameters.Add(p0);
-        var p1 = cmd.CreateParameter(); p1.ParameterName = "@p1"; p1.Value = domain; cmd.Parameters.Add(p1);
-        var p2 = cmd.CreateParameter(); p2.ParameterName = "@p2"; p2.Value = topK; cmd.Parameters.Add(p2);
+        if (string.IsNullOrWhiteSpace(domain))
+        {
+            var p1 = cmd.CreateParameter(); p1.ParameterName = "@p1"; p1.Value = topK; cmd.Parameters.Add(p1);
+        }
+        else
+        {
+            var p1 = cmd.CreateParameter(); p1.ParameterName = "@p1"; p1.Value = domain; cmd.Parameters.Add(p1);
+            var p2 = cmd.CreateParameter(); p2.ParameterName = "@p2"; p2.Value = topK; cmd.Parameters.Add(p2);
+        }
         await _db.Database.OpenConnectionAsync(ct);
         using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))

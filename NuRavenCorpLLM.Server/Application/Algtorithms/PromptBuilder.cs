@@ -7,12 +7,16 @@ namespace NuRavenCorpLLM.Application.Algtorithms;
 
 public class PromptBuilder
 {
-    public string BuildContext(IReadOnlyList<RagHit> rag, IReadOnlyList<WebSnippet> web)
+    public string BuildContext(
+        IReadOnlyList<RagHit> rag,
+        IReadOnlyList<WebSnippet> web,
+        CraftContext? craft = null)
     {
         var sb = new StringBuilder();
+
         if (rag.Count > 0)
         {
-            sb.AppendLine("Use the following retrieved NuRavenCorpLLM context when it is relevant. Cite sources by name.");
+            sb.AppendLine("## KNOWLEDGE BASE (cite by title when used)");
             sb.AppendLine();
             foreach (var r in rag)
             {
@@ -22,9 +26,28 @@ public class PromptBuilder
                 sb.AppendLine();
             }
         }
+
+        if (craft is { Principles.Count: > 0 } or { Insights.Count: > 0 })
+        {
+            sb.AppendLine("## CRAFT KNOWLEDGE (apply where relevant)");
+            sb.AppendLine();
+            if (craft!.Principles.Count > 0)
+            {
+                foreach (var p in craft.Principles)
+                    sb.AppendLine($"- [{p.Kind}] **{p.Title}**: {p.Body}");
+                sb.AppendLine();
+            }
+            if (craft.Insights.Count > 0)
+            {
+                foreach (var i in craft.Insights)
+                    sb.AppendLine($"- **{i.Title}** ({i.Source}): {i.Content}");
+                sb.AppendLine();
+            }
+        }
+
         if (web.Count > 0)
         {
-            sb.AppendLine("You may also use these freshly retrieved web results. Cite URLs inline.");
+            sb.AppendLine("## WEB RESULTS (cite URLs inline when used)");
             sb.AppendLine();
             foreach (var w in web)
             {
@@ -34,6 +57,7 @@ public class PromptBuilder
                 sb.AppendLine();
             }
         }
+
         return sb.ToString();
     }
 }
