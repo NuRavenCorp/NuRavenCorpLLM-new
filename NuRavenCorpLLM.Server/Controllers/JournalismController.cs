@@ -297,7 +297,14 @@ public sealed class JournalismController : ControllerBase
     {
         var fastApiUrl = _config["FastApi:BaseUrl"] ?? "http://127.0.0.1:8000";
         var client = _httpClientFactory.CreateClient();
-        var response = await client.PostAsJsonAsync($"{fastApiUrl}/api/journalism/review-draft", request, ct);
+        var fastApiPayload = new
+        {
+            headline = request.Headline,
+            draft_text = request.DraftText,
+            media_transcript = request.MediaTranscript,
+            visual_summary = request.VisualSummary
+        };
+        var response = await client.PostAsJsonAsync($"{fastApiUrl}/api/journalism/review-draft", fastApiPayload, ct);
         if (!response.IsSuccessStatusCode)
             return StatusCode(StatusCodes.Status502BadGateway, new { message = "Editorial AI service is currently unavailable." });
 

@@ -1,0 +1,20 @@
+{
+  "created_at_utc": "2026-11-18T19:53:31.825812+00:00",
+  "brain_region": "cortex",
+  "brain_function": "general",
+  "model_id": "Qwen/Qwen2.5-Coder-7B-Instruct",
+  "dataset_id": "iamtarun/python_code_instructions_18k_alpaca",
+  "mistake_dataset": null,
+  "mistake_multiplier": 3,
+  "output_dir": ".\\qwen-coder-rtx4000-practical",
+  "max_steps": 500,
+  "batch_size": 1,
+  "gradient_accumulation": 8,
+  "effective_batch_size": 8,
+  "max_seq_len": 768,
+  "learning_rate": 0.0002,
+  "device": "cuda",
+  "use_gpu": true,
+  "use_4bit": true,
+  "dataset_examples": 18612
+}

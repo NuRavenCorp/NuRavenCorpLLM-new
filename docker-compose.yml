@@ -1,4 +1,4 @@
-﻿services:
+services:
   postgres:
     image: pgvector/pgvector:pg17        # pg17 build with pgvector pre-installed
     environment:
@@ -101,6 +101,15 @@
       # Bootstrap admin login
       BootstrapLogin__AdminEmail: admin@wiseravenshare.com
       BootstrapLogin__AdminPassword: "1@Chinchin234"
+      # NeurocentricAI deep-thinking / deep-learning pipeline
+      NeurocentricPipeline__BaseUrl: http://neurocentricai:8080
+      NeurocentricPipeline__FeedPath: /api/pipeline/feed
+      NeurocentricPipeline__HealthPath: /health
+      NeurocentricPipeline__ApiKey: ${NEUROCENTRICAI_APP_KEY:-}
+      NeurocentricPipeline__SourceAppName: nuravencorpllm
+      NeurocentricPipeline__RequestTimeoutSeconds: "20"
+      FastApi__BaseUrl: http://host.docker.internal:8000
+      Journalism__ZipTable: your_radio_zip_table
     ports:
       - "15000:8080"
     volumes:
