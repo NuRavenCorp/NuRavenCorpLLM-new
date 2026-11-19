@@ -25,3 +25,16 @@ ConnectionStrings__DefaultConnection=postgresql://wiseravenstream_app:<password>
 - Do not use `doadmin` in app ENV in production.
 - Keep `sslmode=require` enabled.
 - Replace `<password>` with the rotated password for each site-specific DB user.
+
+## NeurocentricAI Pipeline (NuRavenCorpLLM -> NeurocentricAI)
+
+```text
+NeurocentricPipeline__BaseUrl=http://neurocentricai:8080
+NeurocentricPipeline__FeedPath=/api/pipeline/feed
+NeurocentricPipeline__HealthPath=/health
+NeurocentricPipeline__ApiKey=<same-as-NuRavenCorpLlm__CrossAppKey-or-NEUROCENTRICAI_APP_KEY>
+NeurocentricPipeline__SourceAppName=nuravencorpllm
+NeurocentricPipeline__RequestTimeoutSeconds=20
+```
+
+Reverse proxy requirement: route `/api/*`, `/agent/*`, and `/hubs/*` to the backend service so the Neurocentric feed/ingest and tool gateway APIs are reachable in production.

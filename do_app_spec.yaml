@@ -23,6 +23,11 @@ ingress:
       path:
         prefix: /hubs
   - component:
+      name: nuravencorpllm-api
+    match:
+      path:
+        prefix: /agent
+  - component:
       name: nuravencorpllm-client
     match:
       path:
