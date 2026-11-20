@@ -415,12 +415,21 @@ def main() -> None:
     # 5g. Trainer
     # ----------------------------------------------------------
     if _HAS_SFT:
-        training_args = SFTConfig(
-            **common_kwargs,
-            dataset_text_field="text",
-            max_seq_length=args.max_seq_len,
-            packing=False,
-        )
+        try:
+            training_args = SFTConfig(
+                **common_kwargs,
+                dataset_text_field="text",
+                max_seq_length=args.max_seq_len,
+                packing=False,
+            )
+        except TypeError:
+            # trl>=1.18 uses max_length instead of max_seq_length.
+            training_args = SFTConfig(
+                **common_kwargs,
+                dataset_text_field="text",
+                max_length=args.max_seq_len,
+                packing=False,
+            )
         trainer = SFTTrainer(
             model=model,
             args=training_args,
@@ -534,3 +543,4 @@ def _verify_saved_adapter(adapter_dir: str, tokenizer: AutoTokenizer) -> None:
 
 if __name__ == "__main__":
     main()
+

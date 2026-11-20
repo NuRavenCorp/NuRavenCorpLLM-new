@@ -62,6 +62,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--port",        type=int, default=8080)
     p.add_argument("--host",        default="0.0.0.0")
     p.add_argument("--max-new-tokens", type=int, default=1024)
+    p.add_argument("--no-4bit",     action="store_true",
+                   help="Force fp32 CPU loading even when CUDA is available.")
     return p.parse_args()
 
 
@@ -94,37 +96,52 @@ _state = ModelState()
 
 
 def load_model(model_id: str, adapter_dir: str | None, use_gpu: bool) -> None:
-    from transformers import BitsAndBytesConfig  # noqa: PLC0415
-
     print(f"Loading tokenizer: {model_id}", flush=True)
-    tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
+
+    # Determine the tokenizer source: adapter dir may contain one, otherwise base model
+    tokenizer_source = adapter_dir if adapter_dir and os.path.isdir(adapter_dir) else model_id
+    tokenizer = AutoTokenizer.from_pretrained(tokenizer_source, trust_remote_code=True)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = "left"  # better for generation
 
-    bnb_config = None
     model_kwargs: dict = {"trust_remote_code": True, "use_cache": True}
 
     if use_gpu:
-        bnb_config = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_quant_type="nf4",
-            bnb_4bit_use_double_quant=True,
-            bnb_4bit_compute_dtype=torch.bfloat16,
-        )
-        model_kwargs["quantization_config"] = bnb_config
-        model_kwargs["device_map"] = "auto"
+        from transformers import BitsAndBytesConfig  # noqa: PLC0415
+        try:
+            bnb_config = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_use_double_quant=True,
+                bnb_4bit_compute_dtype=torch.bfloat16,
+            )
+            model_kwargs["quantization_config"] = bnb_config
+            model_kwargs["device_map"] = "auto"
+        except Exception as e:
+            print(f"[WARN] 4-bit quantization unavailable ({e}), falling back to fp16 GPU.", flush=True)
+            model_kwargs["torch_dtype"] = torch.float16
+            model_kwargs["device_map"] = "auto"
     else:
-        model_kwargs["dtype"] = torch.float32
+        model_kwargs["torch_dtype"] = torch.float32
         model_kwargs["low_cpu_mem_usage"] = True
 
-    print(f"Loading model: {model_id}", flush=True)
-    load_path = adapter_dir if adapter_dir else model_id
-    model = AutoModelForCausalLM.from_pretrained(load_path, **model_kwargs)
+    # If adapter_dir is a PEFT/LoRA adapter, load the base model then apply the adapter.
+    # If adapter_dir IS the base model (a merged full model), load it directly.
+    is_peft_adapter = adapter_dir and os.path.isfile(os.path.join(adapter_dir, "adapter_config.json"))
 
-    if adapter_dir and not use_gpu:
-        # PEFT adapter was already merged into saved directory — just loaded above
-        pass
+    if is_peft_adapter:
+        print(f"Loading base model: {model_id}", flush=True)
+        model = AutoModelForCausalLM.from_pretrained(model_id, **model_kwargs)
+        print(f"Applying PEFT adapter: {adapter_dir}", flush=True)
+        from peft import PeftModel  # noqa: PLC0415
+        model = PeftModel.from_pretrained(model, adapter_dir)
+        model = model.merge_and_unload()
+        print("Adapter merged.", flush=True)
+    else:
+        load_path = adapter_dir if adapter_dir else model_id
+        print(f"Loading model: {load_path}", flush=True)
+        model = AutoModelForCausalLM.from_pretrained(load_path, **model_kwargs)
 
     if not use_gpu:
         model = model.to("cpu")
@@ -365,7 +382,7 @@ args_global: argparse.Namespace
 def main() -> None:
     global args_global
     args_global = parse_args()
-    use_gpu = _cuda_is_usable()
+    use_gpu = _cuda_is_usable() and not args_global.no_4bit
     print(f"Device: {'cuda' if use_gpu else 'cpu'} | 4-bit: {use_gpu}", flush=True)
 
     load_model(args_global.model_id, args_global.adapter_dir, use_gpu)
