@@ -1,4 +1,4 @@
-﻿V// src/hooks/useRecorder.js
+﻿// src/hooks/useRecorder.js
 import { useRef, useState, useCallback } from 'react';
 
 export function useRecorder({ onStop, mimeType = 'audio/webm' } = {}) {
