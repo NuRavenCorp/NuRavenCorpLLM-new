@@ -28,9 +28,12 @@ public class GenerateController : ControllerBase
     /// Response: { "text": "..." }
     /// </summary>
     [HttpPost("generate")]
+    [HttpPost("/api/generate")]
+    [HttpPost("/api/generate/")]
     public async Task<IActionResult> Generate([FromBody] GenerateRequest dto, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(dto.Prompt))
+        var prompt = dto.EffectivePrompt;
+        if (string.IsNullOrWhiteSpace(prompt))
             return BadRequest(new { message = "prompt is required." });
 
         var maxTokens = Math.Clamp(dto.MaxNewTokens ?? 600, 50, 4000);
@@ -38,7 +41,7 @@ public class GenerateController : ControllerBase
 
         var req = new LlmRequest
         {
-            Messages = [new LlmMessage("user", dto.Prompt.Trim())],
+            Messages = [new LlmMessage("user", prompt.Trim())],
             MaxTokens = maxTokens,
             Temperature = temperature,
         };
@@ -56,9 +59,14 @@ public class GenerateController : ControllerBase
         }
     }
 
-    public record GenerateRequest(
-        string Prompt,
+    public sealed record GenerateRequest(
+        string? Prompt,
         int? MaxNewTokens,
         double? Temperature,
-        string? ResponseFormat);
+        string? ResponseFormat,
+        string? Message)
+    {
+        public string? EffectivePrompt =>
+            !string.IsNullOrWhiteSpace(Prompt) ? Prompt : Message;
+    }
 }
