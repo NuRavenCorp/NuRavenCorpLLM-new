@@ -29,7 +29,6 @@ public class GenerateController : ControllerBase
     /// </summary>
     [HttpPost("generate")]
     [HttpPost("/api/generate")]
-    [HttpPost("/api/generate/")]
     public async Task<IActionResult> Generate([FromBody] GenerateRequest dto, CancellationToken ct)
     {
         var prompt = dto.EffectivePrompt;
