@@ -739,6 +739,109 @@ public sealed class JournalismFeedController : ControllerBase
         return Ok(new { articleId = id, promotedToMainFeed = true });
     }
 
+    // ── Comments ──────────────────────────────────────────────────────────────
+
+    [HttpPost("{id:guid}/comment")]
+    [Authorize]
+    public async Task<IActionResult> AddComment(Guid id, [FromBody] AddCommentRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Body) || request.Body.Length > 2000)
+            return BadRequest(new { message = "Comment must be between 1 and 2000 characters." });
+
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrWhiteSpace(userId))
+            return Unauthorized();
+
+        var jwtDisplayName = User.FindFirstValue(ClaimTypes.Name)
+                          ?? User.FindFirstValue("name")
+                          ?? User.FindFirstValue(ClaimTypes.Email)
+                          ?? "Anonymous";
+        var displayName = !string.IsNullOrWhiteSpace(request.DisplayName)
+            ? request.DisplayName.Trim()[..Math.Min(200, request.DisplayName.Trim().Length)]
+            : jwtDisplayName;
+
+        await using var conn = new NpgsqlConnection(_connectionString);
+        await conn.OpenAsync(ct);
+
+        const string checkSql = "SELECT 1 FROM journalism_articles WHERE id = @id;";
+        await using (var chk = new NpgsqlCommand(checkSql, conn))
+        {
+            chk.Parameters.AddWithValue("id", id);
+            if (await chk.ExecuteScalarAsync(ct) is null)
+                return NotFound(new { message = "Article not found." });
+        }
+
+        const string insertSql = """
+            INSERT INTO journalism_article_comments
+                (article_id, author_user_id, author_display_name, body, is_bot)
+            VALUES (@articleId, @userId, @displayName, @body, @isBot)
+            RETURNING id, created_at;
+            """;
+        await using var cmd = new NpgsqlCommand(insertSql, conn);
+        cmd.Parameters.AddWithValue("articleId", id);
+        cmd.Parameters.AddWithValue("userId", userId);
+        cmd.Parameters.AddWithValue("displayName", displayName);
+        cmd.Parameters.AddWithValue("body", request.Body.Trim());
+        cmd.Parameters.AddWithValue("isBot", request.IsBot ?? false);
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+            return StatusCode(StatusCodes.Status500InternalServerError, new { message = "Failed to save comment." });
+
+        return Ok(new
+        {
+            id = reader.GetGuid(0),
+            articleId = id,
+            authorDisplayName = displayName,
+            body = request.Body.Trim(),
+            isBot = request.IsBot ?? false,
+            createdAt = reader.GetDateTime(1)
+        });
+    }
+
+    [HttpGet("{id:guid}/comments")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetComments(
+        Guid id,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        page     = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 5, 100);
+        var offset = (page - 1) * pageSize;
+
+        await using var conn = new NpgsqlConnection(_connectionString);
+        await conn.OpenAsync(ct);
+
+        const string sql = """
+            SELECT id, author_display_name, body, is_bot, created_at
+            FROM journalism_article_comments
+            WHERE article_id = @articleId
+            ORDER BY created_at ASC
+            LIMIT @limit OFFSET @offset;
+            """;
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("articleId", id);
+        cmd.Parameters.AddWithValue("limit", pageSize);
+        cmd.Parameters.AddWithValue("offset", offset);
+
+        var comments = new List<object>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            comments.Add(new
+            {
+                id                = reader.GetGuid(0),
+                authorDisplayName = reader.GetString(1),
+                body              = reader.GetString(2),
+                isBot             = reader.GetBoolean(3),
+                createdAt         = reader.GetDateTime(4)
+            });
+        }
+        return Ok(new { articleId = id, page, pageSize, comments });
+    }
+
     private static object MapArticle(NpgsqlDataReader r) => new
     {
         id = r.GetGuid(0),
@@ -893,3 +996,4 @@ public record PublishStoryRequest(
     double? HeadlineMatchScore,
     object? AiSuggestionsSnapshot);
 public record AdminDecisionRequest(bool Approve, string? RejectionReason);
+public record AddCommentRequest(string Body, string? DisplayName = null, bool? IsBot = null);
