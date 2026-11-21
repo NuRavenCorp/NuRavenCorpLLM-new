@@ -322,6 +322,12 @@ public sealed class JournalismController : ControllerBase
         if (string.IsNullOrWhiteSpace(authorUserId))
             return Unauthorized();
 
+        // Auto-detect bot authors: cross-app-tokens for bots produce emails in
+        // the *.nr-xapp.internal domain with source app "wiseravenshare-bot".
+        var authorEmail = User.FindFirstValue(ClaimTypes.Email) ?? string.Empty;
+        var isBot = authorEmail.EndsWith(".nr-xapp.internal", StringComparison.OrdinalIgnoreCase)
+                 || authorEmail.Contains("wiseravenshare-bot", StringComparison.OrdinalIgnoreCase);
+
         var connectionString = _config.GetConnectionString("DefaultConnection");
         if (string.IsNullOrWhiteSpace(connectionString))
             return StatusCode(StatusCodes.Status500InternalServerError, new { message = "Database connection is not configured." });
@@ -375,22 +381,26 @@ public sealed class JournalismController : ControllerBase
             }
 
             var newArticleId = Guid.NewGuid();
+            var authorDisplayName = User.FindFirstValue(ClaimTypes.Name)
+                                 ?? User.FindFirstValue("name")
+                                 ?? "Anonymous";
             const string insertArticleSql = """
                 INSERT INTO journalism_articles (
-                    id, author_user_id, media_submission_id, headline, body_text,
+                    id, author_user_id, author_display_name, media_submission_id, headline, body_text,
                     public_media_url, zip_code, city, state_code,
-                    ai_assisted, accepted_edits_count, published_at
+                    ai_assisted, accepted_edits_count, is_bot, published_at
                 )
                 VALUES (
-                    @id, @authorId, @mediaId, @headline, @body,
+                    @id, @authorId, @authorDisplayName, @mediaId, @headline, @body,
                     @mediaUrl, @zip, @city, @state,
-                    @aiAssisted, @editsCount, NOW()
+                    @aiAssisted, @editsCount, @isBot, NOW()
                 );
                 """;
             await using (var articleCmd = new NpgsqlCommand(insertArticleSql, conn, tx))
             {
                 articleCmd.Parameters.AddWithValue("id", newArticleId);
                 articleCmd.Parameters.AddWithValue("authorId", authorUserId);
+                articleCmd.Parameters.AddWithValue("authorDisplayName", authorDisplayName);
                 articleCmd.Parameters.AddWithValue("mediaId", (object?)request.MediaSubmissionId ?? DBNull.Value);
                 articleCmd.Parameters.AddWithValue("headline", request.PublishedHeadline.Trim());
                 articleCmd.Parameters.AddWithValue("body", request.PublishedBodyText.Trim());
@@ -400,6 +410,7 @@ public sealed class JournalismController : ControllerBase
                 articleCmd.Parameters.AddWithValue("state", (object?)stateCode ?? DBNull.Value);
                 articleCmd.Parameters.AddWithValue("aiAssisted", request.AcceptedEditsCount > 0);
                 articleCmd.Parameters.AddWithValue("editsCount", request.AcceptedEditsCount);
+                articleCmd.Parameters.AddWithValue("isBot", isBot);
                 await articleCmd.ExecuteNonQueryAsync(ct);
             }
 
@@ -560,7 +571,8 @@ public sealed class JournalismFeedController : ControllerBase
                           (3959 * acos(least(1.0, greatest(-1.0,
                            cos(radians(@lat)) * cos(radians(z.latitude)) * cos(radians(z.longitude) - radians(@lon)) +
                            sin(radians(@lat)) * sin(radians(z.latitude))
-                          )))) AS distance_miles
+                          )))) AS distance_miles,
+                          a.is_bot, a.comment_count, a.author_display_name
                    FROM journalism_articles a
                    LEFT JOIN {_zipTable} z ON a.zip_code = z.zip_code
                    LEFT JOIN journalism_media_submissions m ON a.media_submission_id = m.id
@@ -577,7 +589,8 @@ public sealed class JournalismFeedController : ControllerBase
                    SELECT a.id, a.headline, a.body_text, a.public_media_url, a.zip_code, a.city, a.state_code,
                           a.ai_assisted, a.accepted_edits_count, a.promoted_to_main_feed, a.upvotes, a.promoted_at, a.published_at,
                           (m.reviewed_by_admin_id IS NOT NULL) AS human_verified,
-                          0.0 AS distance_miles
+                          0.0 AS distance_miles,
+                          a.is_bot, a.comment_count, a.author_display_name
                    FROM journalism_articles a
                    LEFT JOIN journalism_media_submissions m ON a.media_submission_id = m.id
                    WHERE a.zip_code = @zip
@@ -607,7 +620,8 @@ public sealed class JournalismFeedController : ControllerBase
                 SELECT a.id, a.headline, a.body_text, a.public_media_url, a.zip_code, a.city, a.state_code,
                        a.ai_assisted, a.accepted_edits_count, a.promoted_to_main_feed, a.upvotes, a.promoted_at, a.published_at,
                        (m.reviewed_by_admin_id IS NOT NULL) AS human_verified,
-                       NULL::double precision AS distance_miles
+                       NULL::double precision AS distance_miles,
+                       a.is_bot, a.comment_count, a.author_display_name
                 FROM journalism_articles a
                 LEFT JOIN journalism_media_submissions m ON a.media_submission_id = m.id
                 ORDER BY a.promoted_to_main_feed DESC, a.published_at DESC
@@ -858,7 +872,12 @@ public sealed class JournalismFeedController : ControllerBase
         promotedAt = r.IsDBNull(11) ? (DateTime?)null : r.GetDateTime(11),
         publishedAt = r.GetDateTime(12),
         humanVerified = !r.IsDBNull(13) && r.GetBoolean(13),
-        distanceMiles = r.IsDBNull(14) ? (double?)null : Math.Round(r.GetDouble(14), 1)
+        distanceMiles = r.IsDBNull(14) ? (double?)null : Math.Round(r.GetDouble(14), 1),
+        isBot = r.GetBoolean(15),
+        commentCount = r.GetInt32(16),
+        authorDisplayName = r.IsDBNull(17) || string.IsNullOrWhiteSpace(r.GetString(17))
+            ? "Anonymous"
+            : r.GetString(17),
     };
 }
 

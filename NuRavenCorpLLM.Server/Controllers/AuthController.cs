@@ -120,6 +120,7 @@ public class AuthController : ControllerBase
         [FromHeader(Name = "X-NR-App-Key")] string? appKey,
         [FromHeader(Name = "X-Source-App")] string? sourceApp,
         [FromHeader(Name = "X-Source-User-Id")] string? sourceUserId,
+        [FromHeader(Name = "X-Source-Display-Name")] string? sourceDisplayName,
         [FromServices] IConfiguration configuration)
     {
         var configuredKey = (
@@ -151,9 +152,11 @@ public class AuthController : ControllerBase
 
         var userId = CreateDeterministicUserId(rawId);
         var email = $"{userId:N}@{source}.nr-xapp.internal";
-        var displayName = string.IsNullOrWhiteSpace(sourceUserId)
-            ? $"{source}-user"
-            : $"{source}:{sourceUserId.Trim()}";
+        var displayName = !string.IsNullOrWhiteSpace(sourceDisplayName)
+            ? sourceDisplayName.Trim()[..Math.Min(200, sourceDisplayName.Trim().Length)]
+            : string.IsNullOrWhiteSpace(sourceUserId)
+                ? $"{source}-user"
+                : $"{source}:{sourceUserId.Trim()}";
 
         var token = _tokenFactory.Create(userId, email, displayName, isAdmin: false);
         return Ok(new { token, userId });

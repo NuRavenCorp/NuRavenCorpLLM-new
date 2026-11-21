@@ -187,7 +187,7 @@ async def _get(http: httpx.AsyncClient, url: str, **kwargs) -> dict:
     return resp.json()
 
 
-async def acquire_token(bot_id: str, http: httpx.AsyncClient) -> str:
+async def acquire_token(bot_id: str, http: httpx.AsyncClient, display_name: str = "") -> str:
     """Obtain a JWT via cross-app-token (simulates account creation + login)."""
     if DRY_RUN:
         return "DRY-RUN-TOKEN"
@@ -195,9 +195,10 @@ async def acquire_token(bot_id: str, http: httpx.AsyncClient) -> str:
         http,
         f"{API_BASE}/api/auth/cross-app-token",
         headers={
-            "X-NR-App-Key":     CROSS_APP_KEY,
-            "X-Source-App":     SOURCE_APP,
-            "X-Source-User-Id": bot_id,
+            "X-NR-App-Key":          CROSS_APP_KEY,
+            "X-Source-App":          SOURCE_APP,
+            "X-Source-User-Id":      bot_id,
+            "X-Source-Display-Name": display_name or "",
         },
     )
     return data["token"]
@@ -303,7 +304,7 @@ class BotAgent:
         if self._token and now < self._token_expiry:
             return self._token
         self.log.info("Acquiring token for %s (%s)", self.personality.name, self.bot_id)
-        self._token       = await acquire_token(self.bot_id, http)
+        self._token = await acquire_token(self.bot_id, http, self.personality.name)
         self._token_expiry = now + 20 * 3600  # re-auth before 24-hour expiry
         return self._token
 
