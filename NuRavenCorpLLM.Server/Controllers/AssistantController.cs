@@ -6,6 +6,7 @@ using NuRavenCorpLLM.Core.Interfaces.Repositories.Assistant;
 using NuRavenCorpLLM.Entities;
 using NuRavenCorpLLM.Infrastructure.Security;
 using NuRavenCorpLLM.Services;
+using NuRavenCorpLLM.Infrastructure.External;
 using OpenQA.Selenium;
 using System.Net;
 using System.Text;
@@ -22,6 +23,7 @@ public class AssistantController : ControllerBase
     private readonly ISpeechToTextService _stt;
     private readonly ITextToSpeechService _tts;
     private readonly IEmbeddingService _embedding;
+    private readonly OpenAiClient _openAiClient;
     private readonly ITrainingCorpusMirrorService _trainingCorpusMirror;
     private readonly Core.Interfaces.Repositories.Assistant.IAssistantConversationRepository _convRepo;
     private readonly Core.Interfaces.Repositories.Assistant.IAssistantMessageRepository _msgRepo;
@@ -32,6 +34,7 @@ public class AssistantController : ControllerBase
         ISpeechToTextService stt,
         ITextToSpeechService tts,
         IEmbeddingService embedding,
+        OpenAiClient openAiClient,
         ITrainingCorpusMirrorService trainingCorpusMirror,
         Core.Interfaces.Repositories.Assistant.IAssistantConversationRepository convRepo,
         Core.Interfaces.Repositories.Assistant.IAssistantMessageRepository msgRepo,
@@ -41,6 +44,7 @@ public class AssistantController : ControllerBase
         _stt = stt;
         _tts = tts;
         _embedding = embedding;
+        _openAiClient = openAiClient;
         _trainingCorpusMirror = trainingCorpusMirror;
         _convRepo = convRepo;
         _msgRepo = msgRepo;
@@ -143,6 +147,48 @@ public class AssistantController : ControllerBase
     {
         var result = await _tts.SynthesizeAsync(dto.Text, dto.VoiceId ?? "alloy");
         return File(result.Audio, result.MimeType);
+    }
+
+    [HttpPost("images/generate")]
+    public async Task<IActionResult> GenerateImage([FromBody] ImageGenerateDto dto, CancellationToken ct)
+    {
+        if (dto is null || string.IsNullOrWhiteSpace(dto.Prompt))
+        {
+            return BadRequest(new { message = "Prompt is required." });
+        }
+
+        try
+        {
+            var generated = await _openAiClient.GenerateImageAsync(
+                dto.Prompt,
+                dto.Count,
+                dto.Size ?? "1024x1024",
+                dto.Quality,
+                dto.Style,
+                ct);
+
+            var images = generated.Select(img => new
+            {
+                url = img.Url,
+                dataUri = string.IsNullOrWhiteSpace(img.Base64Json) ? null : $"data:image/png;base64,{img.Base64Json}",
+                revisedPrompt = img.RevisedPrompt
+            });
+
+            return Ok(new
+            {
+                created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                count = generated.Count,
+                images
+            });
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogError(ex, "Image generation request failed.");
+            return StatusCode(StatusCodes.Status502BadGateway, new
+            {
+                message = "Image generation is unavailable. Configure an image-capable OpenAI-compatible endpoint and model (for example gpt-image-1)."
+            });
+        }
     }
 
     [HttpPost("messages/{messageId:guid}/feedback")]
@@ -376,6 +422,7 @@ public class AssistantController : ControllerBase
     public record CreateConversationDto(string? Title, string? Persona, string? SystemPromptOverride);
     public record SendMessageDto(string Text, bool IsVoice = false);
     public record SpeakDto(string Text, string? VoiceId);
+    public record ImageGenerateDto(string Prompt, int Count = 1, string? Size = "1024x1024", string? Quality = null, string? Style = null);
     public record FeedbackDto(string Vote, int? Rating, string? Comment, string? CorrectedResponse);
     public record IngestKnowledgeDto(
         string Title,

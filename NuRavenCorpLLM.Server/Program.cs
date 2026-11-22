@@ -157,6 +157,7 @@ builder.Services.PostConfigure<OpenAiOptions>(opts =>
         if (!ollamaUp && hasOpenAiFallback)
         {
             opts.ChatModel = openAiModel ?? opts.ChatModel;
+            opts.ImageModel = builder.Configuration["AI:OpenAIImageModel"] ?? opts.ImageModel;
             if (!string.IsNullOrWhiteSpace(openAiBaseUrl))
             {
                 opts.BaseUrl = openAiBaseUrl!;
@@ -174,6 +175,7 @@ builder.Services.PostConfigure<OpenAiOptions>(opts =>
 
     // Primary OpenAI-style config from AI:* overrides.
     opts.ChatModel = builder.Configuration["AI:OpenAIModel"] ?? opts.ChatModel;
+    opts.ImageModel = builder.Configuration["AI:OpenAIImageModel"] ?? opts.ImageModel;
     if (!string.IsNullOrWhiteSpace(builder.Configuration["AI:OpenAIBaseUrl"]))
     {
         opts.BaseUrl = builder.Configuration["AI:OpenAIBaseUrl"]!;
@@ -831,4 +833,3 @@ CREATE INDEX IF NOT EXISTS "IX_live_stream_sessions_owner_live_updated"
         db.SaveChanges();
     }
 }
-

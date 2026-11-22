@@ -15,8 +15,11 @@ public class OpenAiOptions
     public string BaseUrl { get; set; } = "https://api.openai.com/v1/";
     public string ChatModel { get; set; } = "gpt-4o-mini";
     public string EmbeddingModel { get; set; } = "text-embedding-3-small";
+    public string ImageModel { get; set; } = "gpt-image-1";
     public int RequestTimeoutSeconds { get; set; } = 45;
 }
+
+public record GeneratedImage(string? Url, string? Base64Json, string? RevisedPrompt);
 
 public class OpenAiClient
     : ILlmGateway
@@ -177,6 +180,61 @@ public class OpenAiClient
         int i = 0;
         foreach (var v in arr.EnumerateArray()) result[i++] = v.GetSingle();
         return result;
+    }
+
+    public async Task<IReadOnlyList<GeneratedImage>> GenerateImageAsync(
+        string prompt,
+        int n = 1,
+        string size = "1024x1024",
+        string? quality = null,
+        string? style = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(prompt))
+        {
+            throw new ArgumentException("Prompt is required.", nameof(prompt));
+        }
+
+        var imageCount = Math.Clamp(n, 1, 4);
+        var body = new Dictionary<string, object?>
+        {
+            ["model"] = _opts.ImageModel,
+            ["prompt"] = prompt.Trim(),
+            ["n"] = imageCount,
+            ["size"] = string.IsNullOrWhiteSpace(size) ? "1024x1024" : size
+        };
+        if (!string.IsNullOrWhiteSpace(quality))
+        {
+            body["quality"] = quality;
+        }
+        if (!string.IsNullOrWhiteSpace(style))
+        {
+            body["style"] = style;
+        }
+
+        var json = JsonSerializer.Serialize(body);
+        using var content = new StringContent(json, Encoding.UTF8, "application/json");
+        using var timeoutCts = BuildTimeoutToken(ct);
+        using var response = await _http.PostAsync("images/generations", content, timeoutCts.Token);
+        response.EnsureSuccessStatusCode();
+
+        using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: timeoutCts.Token);
+
+        if (!doc.RootElement.TryGetProperty("data", out var dataElement) || dataElement.ValueKind != JsonValueKind.Array)
+        {
+            return Array.Empty<GeneratedImage>();
+        }
+
+        var images = new List<GeneratedImage>();
+        foreach (var item in dataElement.EnumerateArray())
+        {
+            var url = item.TryGetProperty("url", out var urlElement) ? urlElement.GetString() : null;
+            var b64 = item.TryGetProperty("b64_json", out var b64Element) ? b64Element.GetString() : null;
+            var revised = item.TryGetProperty("revised_prompt", out var revisedElement) ? revisedElement.GetString() : null;
+            images.Add(new GeneratedImage(url, b64, revised));
+        }
+        return images;
     }
 
     public Task<LlmResponse> CompleteAsync(LlmRequest request, CancellationToken ct = default)
