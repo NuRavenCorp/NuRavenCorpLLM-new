@@ -121,6 +121,20 @@ builder.Services.AddScoped<IAssistantPersonaService, AssistantPersonaService>();
 builder.Services.AddScoped<PromptBuilder>();
 builder.Services.Configure<FolderKnowledgeOptions>(builder.Configuration.GetSection("FolderKnowledge"));
 builder.Services.Configure<OpenAiOptions>(builder.Configuration.GetSection("OpenAI"));
+builder.Services.Configure<ImageGenerationOptions>(builder.Configuration.GetSection("AI:ImageGeneration"));
+builder.Services.PostConfigure<ImageGenerationOptions>(opts =>
+{
+    var explicitProvider = builder.Configuration["AI:ImageGenerationProvider"];
+    if (!string.IsNullOrWhiteSpace(explicitProvider))
+    {
+        opts.Provider = explicitProvider!;
+    }
+
+    if (bool.TryParse(builder.Configuration["AI:ImageGenerationLocalFallbackEnabled"], out var localFallbackEnabled))
+    {
+        opts.LocalFallbackEnabled = localFallbackEnabled;
+    }
+});
 static bool IsOllamaAvailable(string? ollamaBaseUrl, int timeoutSeconds = 2)
 {
     if (string.IsNullOrWhiteSpace(ollamaBaseUrl))
@@ -256,6 +270,7 @@ builder.Services.AddSingleton<IWiseRavenStreamDb, WiseRavenStreamDb>();
 
 builder.Services.AddHttpClient<OpenAiClient>();
 builder.Services.AddSingleton<ILlmGateway>(sp => sp.GetRequiredService<OpenAiClient>());
+builder.Services.AddSingleton<IImageGenerationService, ImageGenerationService>();
 builder.Services.AddScoped<IPgVectorStore, PgVectorStore>();
 builder.Services.AddScoped<IEmbeddingService, EmbeddingService>();
 builder.Services.AddSingleton<ITrainingCorpusMirrorService, TrainingCorpusMirrorService>();

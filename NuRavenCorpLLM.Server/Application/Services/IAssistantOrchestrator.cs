@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using NuRavenCorpLLM.Application.Services.Assistant;
+using NuRavenCorpLLM.Application.Services.Contracts;
 using NuRavenCorpLLM.Core.Interfaces.Repositories.Assistant;
 using NuRavenCorpLLM.Infrastructure.External;
 using NuRavenCorpLLM.Infrastructure.Data;
@@ -57,10 +58,12 @@ You can answer questions across any topic, not just one platform or domain.
 Use connected platforms as optional context when relevant, but never as a hard scope limit.
 
 Capabilities:
-- Software engineering copilot: write, explain, debug, and refactor code in many languages
+- Software engineering copilot: provide Copilot-style coding aid by generating, explaining, debugging,
+  and refactoring code in many languages
   (C#, Python, JavaScript/TypeScript, Go, Rust, Java, SQL, Bash/PowerShell, and more).
 - Strong logic/reasoning support: break complex problems into explicit steps and validate assumptions.
-- Content generation across prose, structured text, and technical artifacts.
+- Writing support for documents and content: drafts, rewrites, editing, tone/style transformations,
+  and structured technical/non-technical writing.
 - Image generation support via the assistant image endpoint when users ask for visuals.
 
 Core behavior:
@@ -79,6 +82,7 @@ Core behavior:
     public double RagMinScore { get; set; } = 0.20;
     public bool EnableWebGrounding { get; set; } = true;
     public bool EnableLearning { get; set; } = true;
+    public bool EnableNeurocentricFallback { get; set; } = true;
     public int MaxResponseTokens { get; set; } = 2048;
 }
 
@@ -93,6 +97,7 @@ public class AssistantOrchestrator : IAssistantOrchestrator
     private readonly IChatterLearningService _learning;
     private readonly IAssistantSafetyService _safety;
     private readonly IAssistantPersonaService _persona;
+    private readonly INeurocentricPipelineService _neurocentricPipeline;
     private readonly OpenAiClient _openAi;
     private readonly PromptBuilder _promptBuilder;
     private readonly ApplicationDbContext _db;
@@ -109,6 +114,7 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         IChatterLearningService learning,
         IAssistantSafetyService safety,
         IAssistantPersonaService persona,
+        INeurocentricPipelineService neurocentricPipeline,
         OpenAiClient openAi,
         PromptBuilder promptBuilder,
         ApplicationDbContext db,
@@ -124,6 +130,7 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         _learning = learning;
         _safety = safety;
         _persona = persona;
+        _neurocentricPipeline = neurocentricPipeline;
         _openAi = openAi;
         _promptBuilder = promptBuilder;
         _db = db;
@@ -217,13 +224,28 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         try
         {
             var response = await _llm.CompleteAsync(request, ct);
+            var finalContent = response.Content;
+            if (_opts.EnableNeurocentricFallback && ShouldEscalateToNeurocentric(response.Content))
+            {
+                var neurocentricReply = await TryGetNeurocentricFallbackReplyAsync(
+                    conversationId,
+                    userId,
+                    userText,
+                    request,
+                    ct);
+                if (!string.IsNullOrWhiteSpace(neurocentricReply))
+                {
+                    finalContent = neurocentricReply;
+                }
+            }
+
             promptTokens = response.PromptTokens;
             completionTokens = response.CompletionTokens;
             assistantMsg = new AssistantMessage
             {
                 ConversationId = conversationId,
                 Role = AssistantRole.Assistant,
-                Content = response.Content,
+                Content = finalContent,
                 LatencyMs = (int)sw.ElapsedMilliseconds,
                 PromptTokens = response.PromptTokens,
                 CompletionTokens = response.CompletionTokens,
@@ -238,11 +260,16 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         catch (Exception ex) when (IsUpstreamServiceFailure(ex))
         {
             _logger.LogError(ex, "LLM upstream failure in SendAsync for conversation {ConversationId}", conversationId);
+            var neurocentricReply = _opts.EnableNeurocentricFallback
+                ? await TryGetNeurocentricFallbackReplyAsync(conversationId, userId, userText, request, ct)
+                : null;
             assistantMsg = new AssistantMessage
             {
                 ConversationId = conversationId,
                 Role = AssistantRole.Assistant,
-                Content = BuildUpstreamUnavailableReply(),
+                Content = !string.IsNullOrWhiteSpace(neurocentricReply)
+                    ? neurocentricReply
+                    : BuildUpstreamUnavailableReply(),
                 LatencyMs = (int)sw.ElapsedMilliseconds,
                 PromptTokens = 0,
                 CompletionTokens = 0,
@@ -336,9 +363,26 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         var sb = new StringBuilder();
         var sw = Stopwatch.StartNew();
         int promptTokens = 0, completionTokens = 0;
-
-        await foreach (var chunk in _openAi.ChatStreamAsync(request, ct))
+        var streamFailed = false;
+        await using var stream = _openAi.ChatStreamAsync(request, ct).GetAsyncEnumerator(ct);
+        while (true)
         {
+            LlmStreamChunk chunk;
+            try
+            {
+                if (!await stream.MoveNextAsync())
+                {
+                    break;
+                }
+                chunk = stream.Current;
+            }
+            catch (Exception ex) when (IsUpstreamServiceFailure(ex))
+            {
+                streamFailed = true;
+                _logger.LogWarning(ex, "Streaming LLM upstream failure in conversation {ConversationId}", conversationId);
+                break;
+            }
+
             if (chunk.Done)
             {
                 promptTokens = chunk.PromptTokens ?? 0;
@@ -349,6 +393,24 @@ public class AssistantOrchestrator : IAssistantOrchestrator
             {
                 sb.Append(chunk.Delta);
                 yield return new AssistantStreamEvent("delta", chunk.Delta, null, null);
+            }
+        }
+        if (_opts.EnableNeurocentricFallback && (streamFailed || string.IsNullOrWhiteSpace(sb.ToString())))
+        {
+            var neurocentricReply = await TryGetNeurocentricFallbackReplyAsync(
+                conversationId,
+                userId,
+                userText,
+                request,
+                ct);
+            if (!string.IsNullOrWhiteSpace(neurocentricReply))
+            {
+                if (sb.Length == 0)
+                {
+                    yield return new AssistantStreamEvent("delta", neurocentricReply, null, null);
+                }
+                sb.Clear();
+                sb.Append(neurocentricReply);
             }
         }
         sw.Stop();
@@ -498,6 +560,152 @@ public class AssistantOrchestrator : IAssistantOrchestrator
 
     private static bool IsUpstreamServiceFailure(Exception ex)
         => ex is HttpRequestException or TaskCanceledException or TimeoutException;
+
+    private async Task<string?> TryGetNeurocentricFallbackReplyAsync(
+        Guid conversationId,
+        Guid userId,
+        string userText,
+        LlmRequest originalRequest,
+        CancellationToken ct)
+    {
+        var metadata = JsonSerializer.SerializeToElement(new
+        {
+            path = "assistant_fallback",
+            conversationId,
+            userId,
+            maxTokens = originalRequest.MaxTokens,
+            temperature = originalRequest.Temperature
+        });
+
+        var fallbackPayload = JsonSerializer.Serialize(new
+        {
+            query = userText,
+            systemPrompt = originalRequest.SystemPrompt,
+            messages = originalRequest.Messages.Select(m => new { role = m.Role, content = m.Content })
+        });
+
+        try
+        {
+            var result = await _neurocentricPipeline.FeedAsync(
+                new NeurocentricFeedRequest(
+                    Topic: "assistant_fallback_request",
+                    Content: fallbackPayload,
+                    SessionId: conversationId.ToString("N"),
+                    CorrelationId: $"{conversationId:N}-{DateTime.UtcNow:yyyyMMddHHmmss}",
+                    Metadata: metadata),
+                inboundAppKey: null,
+                inboundSession: conversationId.ToString("N"),
+                ct);
+
+            if (!result.Accepted)
+            {
+                _logger.LogWarning(
+                    "Neurocentric fallback not accepted. Status={StatusCode}, ConversationId={ConversationId}",
+                    result.StatusCode,
+                    conversationId);
+                return null;
+            }
+
+            return ExtractNeurocentricReply(result.Body)
+                ?? "I escalated your request to NeurocentricAI for deeper handling. Please retry in a moment for the refined result.";
+        }
+        catch (Exception ex) when (IsUpstreamServiceFailure(ex) || ex is InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "Neurocentric fallback failed for conversation {ConversationId}", conversationId);
+            return null;
+        }
+    }
+
+    private static bool ShouldEscalateToNeurocentric(string? responseContent)
+    {
+        if (string.IsNullOrWhiteSpace(responseContent))
+        {
+            return true;
+        }
+
+        var text = responseContent.Trim();
+        if (text.Length < 40)
+        {
+            return true;
+        }
+
+        return text.Contains("I can’t", StringComparison.OrdinalIgnoreCase)
+               || text.Contains("I cannot", StringComparison.OrdinalIgnoreCase)
+               || text.Contains("I don't know", StringComparison.OrdinalIgnoreCase)
+               || text.Contains("I do not know", StringComparison.OrdinalIgnoreCase)
+               || text.Contains("unable to", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? ExtractNeurocentricReply(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return null;
+        }
+
+        var trimmed = body.Trim();
+        if (!(trimmed.StartsWith("{", StringComparison.Ordinal) || trimmed.StartsWith("[", StringComparison.Ordinal)))
+        {
+            return trimmed;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(trimmed);
+            return FindFirstText(doc.RootElement);
+        }
+        catch (JsonException)
+        {
+            return trimmed;
+        }
+    }
+
+    private static string? FindFirstText(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.String)
+        {
+            var value = element.GetString();
+            return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        }
+
+        if (element.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var key in new[] { "response", "answer", "content", "message", "text", "output", "result", "body" })
+            {
+                if (element.TryGetProperty(key, out var candidate))
+                {
+                    var text = FindFirstText(candidate);
+                    if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        return text;
+                    }
+                }
+            }
+
+            foreach (var property in element.EnumerateObject())
+            {
+                var text = FindFirstText(property.Value);
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    return text;
+                }
+            }
+        }
+
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                var text = FindFirstText(item);
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    return text;
+                }
+            }
+        }
+
+        return null;
+    }
 
     private static List<LlmMessage> BuildHistoryMessages(
         IEnumerable<AssistantMessage> messages,

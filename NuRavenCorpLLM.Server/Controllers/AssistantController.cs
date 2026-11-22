@@ -6,7 +6,6 @@ using NuRavenCorpLLM.Core.Interfaces.Repositories.Assistant;
 using NuRavenCorpLLM.Entities;
 using NuRavenCorpLLM.Infrastructure.Security;
 using NuRavenCorpLLM.Services;
-using NuRavenCorpLLM.Infrastructure.External;
 using OpenQA.Selenium;
 using System.Net;
 using System.Text;
@@ -23,7 +22,7 @@ public class AssistantController : ControllerBase
     private readonly ISpeechToTextService _stt;
     private readonly ITextToSpeechService _tts;
     private readonly IEmbeddingService _embedding;
-    private readonly OpenAiClient _openAiClient;
+    private readonly IImageGenerationService _imageGeneration;
     private readonly ITrainingCorpusMirrorService _trainingCorpusMirror;
     private readonly Core.Interfaces.Repositories.Assistant.IAssistantConversationRepository _convRepo;
     private readonly Core.Interfaces.Repositories.Assistant.IAssistantMessageRepository _msgRepo;
@@ -34,7 +33,7 @@ public class AssistantController : ControllerBase
         ISpeechToTextService stt,
         ITextToSpeechService tts,
         IEmbeddingService embedding,
-        OpenAiClient openAiClient,
+        IImageGenerationService imageGeneration,
         ITrainingCorpusMirrorService trainingCorpusMirror,
         Core.Interfaces.Repositories.Assistant.IAssistantConversationRepository convRepo,
         Core.Interfaces.Repositories.Assistant.IAssistantMessageRepository msgRepo,
@@ -44,7 +43,7 @@ public class AssistantController : ControllerBase
         _stt = stt;
         _tts = tts;
         _embedding = embedding;
-        _openAiClient = openAiClient;
+        _imageGeneration = imageGeneration;
         _trainingCorpusMirror = trainingCorpusMirror;
         _convRepo = convRepo;
         _msgRepo = msgRepo;
@@ -159,18 +158,19 @@ public class AssistantController : ControllerBase
 
         try
         {
-            var generated = await _openAiClient.GenerateImageAsync(
-                dto.Prompt,
-                dto.Count,
-                dto.Size ?? "1024x1024",
-                dto.Quality,
-                dto.Style,
+            var generated = await _imageGeneration.GenerateAsync(
+                new ImageGenerationRequest(
+                    Prompt: dto.Prompt,
+                    Count: dto.Count,
+                    Size: dto.Size ?? "1024x1024",
+                    Quality: dto.Quality,
+                    Style: dto.Style),
                 ct);
 
             var images = generated.Select(img => new
             {
                 url = img.Url,
-                dataUri = string.IsNullOrWhiteSpace(img.Base64Json) ? null : $"data:image/png;base64,{img.Base64Json}",
+                dataUri = img.DataUri,
                 revisedPrompt = img.RevisedPrompt
             });
 
@@ -186,7 +186,7 @@ public class AssistantController : ControllerBase
             _logger.LogError(ex, "Image generation request failed.");
             return StatusCode(StatusCodes.Status502BadGateway, new
             {
-                message = "Image generation is unavailable. Configure an image-capable OpenAI-compatible endpoint and model (for example gpt-image-1)."
+                message = "Image generation is unavailable. Configure provider in AI:ImageGenerationProvider (auto | openai-compatible | local-svg)."
             });
         }
     }
