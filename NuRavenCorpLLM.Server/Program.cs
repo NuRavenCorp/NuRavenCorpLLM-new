@@ -7,6 +7,7 @@ using NuRavenCorpLLM.Application.Algtorithms;
 using NuRavenCorpLLM.Application.Services.Ai;
 using NuRavenCorpLLM.Application.Services.Ai.Repositories;
 using NuRavenCorpLLM.Application.Services;
+using NuRavenCorpLLM.Application.Services.Journalism;
 using NuRavenCorpLLM.Application.Services.Assistant;
 using NuRavenCorpLLM.Core.Interfaces.Repositories.Assistant;
 using NuRavenCorpLLM.Entities;
@@ -219,6 +220,7 @@ builder.Services.Configure<WebGroundingOptions>(builder.Configuration.GetSection
 builder.Services.Configure<WhisperOptions>(builder.Configuration.GetSection("Whisper"));
 builder.Services.Configure<TtsOptions>(builder.Configuration.GetSection("Tts"));
 builder.Services.Configure<BootstrapLoginOptions>(builder.Configuration.GetSection("BootstrapLogin"));
+builder.Services.Configure<JournalismBotSimulationOptions>(builder.Configuration.GetSection("JournalismBotSimulation"));
 builder.Services.AddSingleton(jwtSettings);
 builder.Services.AddSingleton<IJwtTokenFactory, JwtTokenFactory>();
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
@@ -325,6 +327,7 @@ builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseravenshareCon
 builder.Services.AddHostedService<AiDataSeedService>();
 builder.Services.AddHostedService<FolderKnowledgeIngestionService>();
 builder.Services.AddHostedService<ChatterLearningBackgroundService>();
+builder.Services.AddHostedService<JournalismBotSimulationService>();
 
 var app = builder.Build();
 
