@@ -1,5 +1,6 @@
 using Npgsql;
 using NuRavenCorpLLM.Controllers;
+using System.Text.RegularExpressions;
 
 namespace NuRavenCorpLLM.Application.Services.Journalism;
 
@@ -9,6 +10,53 @@ public sealed class JournalismAutoApprovalOptions
     public int TickSeconds { get; set; } = 30;
     public string ReviewerId { get; set; } = "nuravencorpllm_agent";
     public bool AutoPromoteToMainFeed { get; set; } = true;
+    public bool RequireIntegrityScan { get; set; } = true;
+    public string[] IntegrityVerificationCriteria { get; set; } =
+    [
+        "No explicit hate speech or targeted demeaning language.",
+        "No direct incitement of violence or self-harm.",
+        "No doxxing, private PII leaks, or explicit account credentials.",
+        "No fabricated claims presented as verified fact without context.",
+        "No manipulated media indications in transcript/summary/flags."
+    ];
+    public string[] IntegrityRiskKeywords { get; set; } =
+    [
+        "kill", "bomb", "doxx", "password", "credit card", "social security",
+        "deepfake", "fabricated", "hoax", "race war", "exterminate"
+    ];
+    public bool EnableQualityGradient { get; set; } = true;
+    public QualityGradientStage[] QualityGradientStages { get; set; } =
+    [
+        new()
+        {
+            StageName = "novice",
+            MinApprovedSubmissions = 0,
+            MinDaysSinceFirstSubmission = 0,
+            MaxAllowedRiskMatches = 4
+        },
+        new()
+        {
+            StageName = "developing",
+            MinApprovedSubmissions = 15,
+            MinDaysSinceFirstSubmission = 14,
+            MaxAllowedRiskMatches = 2
+        },
+        new()
+        {
+            StageName = "advanced",
+            MinApprovedSubmissions = 50,
+            MinDaysSinceFirstSubmission = 45,
+            MaxAllowedRiskMatches = 0
+        }
+    ];
+}
+
+public sealed class QualityGradientStage
+{
+    public string StageName { get; set; } = "novice";
+    public int MinApprovedSubmissions { get; set; } = 0;
+    public int MinDaysSinceFirstSubmission { get; set; } = 0;
+    public int MaxAllowedRiskMatches { get; set; } = 4;
 }
 
 public sealed class JournalismAutoApprovalService : BackgroundService
@@ -16,6 +64,8 @@ public sealed class JournalismAutoApprovalService : BackgroundService
     private readonly IConfiguration _configuration;
     private readonly SpacesMediaRetentionService _spacesService;
     private readonly ILogger<JournalismAutoApprovalService> _logger;
+    private bool _initialized;
+    private List<IntegrityCriterion> _criteria = new();
 
     public JournalismAutoApprovalService(
         IConfiguration configuration,
@@ -49,6 +99,7 @@ public sealed class JournalismAutoApprovalService : BackgroundService
 
             try
             {
+                await EnsureInitializedAsync(connectionString, options, stoppingToken);
                 await ProcessPendingApprovalsAsync(connectionString, options, stoppingToken);
             }
             catch (Exception ex)
@@ -69,29 +120,72 @@ public sealed class JournalismAutoApprovalService : BackgroundService
         await conn.OpenAsync(ct);
 
         const string pendingSql = """
-            SELECT id, staging_key, content_type, public_cdn_url
+            SELECT id, user_id, staging_key, content_type, public_cdn_url,
+                   user_caption, media_transcript, visual_summary, flags::text, pipeline_used, created_at
             FROM journalism_media_submissions
             WHERE decision IN ('HOLD_FOR_HUMAN', 'UNDER_REVIEW')
             ORDER BY created_at ASC
             LIMIT 100;
             """;
 
-        var pending = new List<(Guid Id, string StagingKey, string ContentType, string? PublicCdnUrl)>();
+        var pending = new List<PendingSubmission>();
         await using (var cmd = new NpgsqlCommand(pendingSql, conn))
         await using (var reader = await cmd.ExecuteReaderAsync(ct))
         {
             while (await reader.ReadAsync(ct))
             {
-                pending.Add((
-                    reader.GetGuid(0),
-                    reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
-                    reader.IsDBNull(2) ? "application/octet-stream" : reader.GetString(2),
-                    reader.IsDBNull(3) ? null : reader.GetString(3)));
+                pending.Add(new PendingSubmission(
+                    Id: reader.GetGuid(0),
+                    UserId: reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                    StagingKey: reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                    ContentType: reader.IsDBNull(3) ? "application/octet-stream" : reader.GetString(3),
+                    PublicCdnUrl: reader.IsDBNull(4) ? null : reader.GetString(4),
+                    UserCaption: reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
+                    MediaTranscript: reader.IsDBNull(6) ? string.Empty : reader.GetString(6),
+                    VisualSummary: reader.IsDBNull(7) ? string.Empty : reader.GetString(7),
+                    FlagsJson: reader.IsDBNull(8) ? "[]" : reader.GetString(8),
+                    PipelineUsed: reader.IsDBNull(9) ? "unknown" : reader.GetString(9),
+                    CreatedAt: reader.IsDBNull(10) ? DateTime.UtcNow : reader.GetDateTime(10)));
             }
         }
 
         foreach (var item in pending)
         {
+            var profile = await LoadJournalistProgressProfileAsync(conn, item.UserId, ct);
+            var integrity = EvaluateIntegrity(item, options, _criteria, profile);
+            if (options.RequireIntegrityScan)
+            {
+                _logger.LogInformation(
+                    "Journalism integrity scan for submission {SubmissionId}: ok={IntegrityOk}, matches={Matches}, criteria={CriteriaCount}, pipeline={PipelineUsed}, stage={StageName}, approvedCount={ApprovedCount}, daysActive={DaysActive}, threshold={Threshold}",
+                    item.Id,
+                    integrity.IsCompliant,
+                    integrity.Matches.Count,
+                    _criteria.Count,
+                    item.PipelineUsed,
+                    integrity.Stage.StageName,
+                    profile.ApprovedSubmissionCount,
+                    profile.DaysSinceFirstSubmission,
+                    integrity.Stage.MaxAllowedRiskMatches);
+            }
+
+            if (!integrity.IsCompliant)
+            {
+                const string holdForGrowthSql = """
+                    UPDATE journalism_media_submissions
+                    SET decision = 'UNDER_REVIEW',
+                        rejection_reason = @reason,
+                        reviewed_by_admin_id = @reviewerId,
+                        reviewed_at = NOW()
+                    WHERE id = @id;
+                    """;
+                await using var holdCmd = new NpgsqlCommand(holdForGrowthSql, conn);
+                holdCmd.Parameters.AddWithValue("id", item.Id);
+                holdCmd.Parameters.AddWithValue("reviewerId", options.ReviewerId);
+                holdCmd.Parameters.AddWithValue("reason", $"Needs growth-stage revision: stage '{integrity.Stage.StageName}' allows up to {integrity.Stage.MaxAllowedRiskMatches} risk matches; found {integrity.Matches.Count}.");
+                await holdCmd.ExecuteNonQueryAsync(ct);
+                continue;
+            }
+
             string? promotedUrl = item.PublicCdnUrl;
             if (string.IsNullOrWhiteSpace(promotedUrl) && !string.IsNullOrWhiteSpace(item.StagingKey))
             {
@@ -151,6 +245,192 @@ public sealed class JournalismAutoApprovalService : BackgroundService
         }
     }
 
+    private async Task EnsureInitializedAsync(string connectionString, JournalismAutoApprovalOptions options, CancellationToken ct)
+    {
+        if (_initialized)
+        {
+            return;
+        }
+
+        _criteria = BuildCriteriaFromOptions(options);
+        try
+        {
+            await using var conn = new NpgsqlConnection(connectionString);
+            await conn.OpenAsync(ct);
+            await EnsureCriteriaStoreAsync(conn, ct);
+            var dbCriteria = await LoadCriteriaFromDatabaseAsync(conn, ct);
+            if (dbCriteria.Count > 0)
+            {
+                _criteria = dbCriteria;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Journalism auto-approval criteria store unavailable; using configured criteria.");
+        }
+
+        _initialized = true;
+        _logger.LogInformation("Journalism auto-approval initialized with {CriteriaCount} integrity criteria.", _criteria.Count);
+    }
+
+    private static List<IntegrityCriterion> BuildCriteriaFromOptions(JournalismAutoApprovalOptions options)
+    {
+        var criteria = new List<IntegrityCriterion>();
+        foreach (var criterion in options.IntegrityVerificationCriteria.Where(c => !string.IsNullOrWhiteSpace(c)))
+        {
+            criteria.Add(new IntegrityCriterion(criterion.Trim(), "info"));
+        }
+
+        foreach (var keyword in options.IntegrityRiskKeywords.Where(k => !string.IsNullOrWhiteSpace(k)))
+        {
+            criteria.Add(new IntegrityCriterion(keyword.Trim(), "risk_keyword"));
+        }
+
+        return criteria;
+    }
+
+    private static async Task EnsureCriteriaStoreAsync(NpgsqlConnection conn, CancellationToken ct)
+    {
+        const string sql = """
+                CREATE TABLE IF NOT EXISTS journalism_integrity_criteria (
+                    id            SERIAL PRIMARY KEY,
+                    pattern       TEXT NOT NULL,
+                    criterion_type VARCHAR(32) NOT NULL DEFAULT 'risk_keyword',
+                    severity      VARCHAR(16) NOT NULL DEFAULT 'medium',
+                    is_enabled    BOOLEAN NOT NULL DEFAULT TRUE,
+                    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                );
+                """;
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    private static async Task<List<IntegrityCriterion>> LoadCriteriaFromDatabaseAsync(NpgsqlConnection conn, CancellationToken ct)
+    {
+        const string sql = """
+                SELECT pattern, criterion_type
+                FROM journalism_integrity_criteria
+                WHERE is_enabled = TRUE
+                ORDER BY id ASC;
+                """;
+
+            var criteria = new List<IntegrityCriterion>();
+            await using var cmd = new NpgsqlCommand(sql, conn);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                var pattern = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
+                var type = reader.IsDBNull(1) ? "risk_keyword" : reader.GetString(1);
+                if (!string.IsNullOrWhiteSpace(pattern))
+                {
+                    criteria.Add(new IntegrityCriterion(pattern.Trim(), type));
+                }
+            }
+
+        return criteria;
+    }
+
+    private static IntegrityScanResult EvaluateIntegrity(
+        PendingSubmission submission,
+        JournalismAutoApprovalOptions options,
+        IReadOnlyCollection<IntegrityCriterion> criteria,
+        JournalistProgressProfile profile)
+    {
+        if (!options.RequireIntegrityScan || criteria.Count == 0)
+        {
+            return new IntegrityScanResult(true, new List<string>(), new QualityGradientStage());
+        }
+
+        var stage = options.EnableQualityGradient
+            ? ResolveQualityStage(options.QualityGradientStages, profile)
+            : new QualityGradientStage();
+
+        var corpus = string.Join(
+            " | ",
+            new[]
+            {
+                submission.UserCaption,
+                submission.MediaTranscript,
+                submission.VisualSummary,
+                submission.FlagsJson
+            }.Where(x => !string.IsNullOrWhiteSpace(x))).ToLowerInvariant();
+
+        var matches = new List<string>();
+        foreach (var criterion in criteria)
+        {
+            if (criterion.Type.Equals("risk_keyword", StringComparison.OrdinalIgnoreCase))
+            {
+                if (corpus.Contains(criterion.Pattern.ToLowerInvariant(), StringComparison.Ordinal))
+                {
+                    matches.Add(criterion.Pattern);
+                }
+            }
+            else
+            {
+                // Info criteria are logged for agent awareness, not direct keyword matching.
+                if (!criterion.Type.Equals("info", StringComparison.OrdinalIgnoreCase))
+                {
+                    var regex = new Regex(criterion.Pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                    if (regex.IsMatch(corpus))
+                    {
+                        matches.Add(criterion.Pattern);
+                    }
+                }
+            }
+        }
+
+        var uniqueMatches = matches.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var isCompliant = uniqueMatches.Count <= stage.MaxAllowedRiskMatches;
+        return new IntegrityScanResult(isCompliant, uniqueMatches, stage);
+    }
+
+    private static QualityGradientStage ResolveQualityStage(
+        IReadOnlyList<QualityGradientStage> configuredStages,
+        JournalistProgressProfile profile)
+    {
+        if (configuredStages.Count == 0)
+        {
+            return new QualityGradientStage();
+        }
+
+        return configuredStages
+            .OrderBy(s => s.MinApprovedSubmissions)
+            .ThenBy(s => s.MinDaysSinceFirstSubmission)
+            .LastOrDefault(s =>
+                profile.ApprovedSubmissionCount >= s.MinApprovedSubmissions &&
+                profile.DaysSinceFirstSubmission >= s.MinDaysSinceFirstSubmission)
+            ?? configuredStages[0];
+    }
+
+    private static async Task<JournalistProgressProfile> LoadJournalistProgressProfileAsync(
+        NpgsqlConnection conn,
+        string userId,
+        CancellationToken ct)
+    {
+        const string sql = """
+            SELECT
+                COALESCE(COUNT(*) FILTER (WHERE decision = 'VERIFIED'), 0) AS approved_count,
+                COALESCE(
+                    FLOOR(EXTRACT(EPOCH FROM (NOW() - MIN(created_at))) / 86400)::INT,
+                    0
+                ) AS days_active
+            FROM journalism_media_submissions
+            WHERE user_id = @userId;
+            """;
+
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("userId", userId);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+        {
+            return new JournalistProgressProfile(0, 0);
+        }
+
+        var approvedCount = reader.IsDBNull(0) ? 0 : reader.GetInt32(0);
+        var daysActive = reader.IsDBNull(1) ? 0 : reader.GetInt32(1);
+        return new JournalistProgressProfile(approvedCount, Math.Max(0, daysActive));
+    }
+
     private static string ResolveConnectionString(IConfiguration config)
         => config.GetConnectionString("DefaultConnection")
            ?? config.GetConnectionString("DatabaseConnection")
@@ -159,4 +439,21 @@ public sealed class JournalismAutoApprovalService : BackgroundService
            ?? config["ConnectionStrings:DatabaseConnection"]
            ?? Environment.GetEnvironmentVariable("DATABASE_URL")
            ?? string.Empty;
+
+    private sealed record PendingSubmission(
+        Guid Id,
+        string UserId,
+        string StagingKey,
+        string ContentType,
+        string? PublicCdnUrl,
+        string UserCaption,
+        string MediaTranscript,
+        string VisualSummary,
+        string FlagsJson,
+        string PipelineUsed,
+        DateTime CreatedAt);
+
+    private sealed record IntegrityCriterion(string Pattern, string Type);
+    private sealed record IntegrityScanResult(bool IsCompliant, List<string> Matches, QualityGradientStage Stage);
+    private sealed record JournalistProgressProfile(int ApprovedSubmissionCount, int DaysSinceFirstSubmission);
 }
