@@ -19,6 +19,13 @@ namespace NuRavenCorpLLM.Controllers;
 public record ResolvedZipLocation(string ZipCode, string City, string StateCode, double DistanceMiles);
 public record PromotionResult(string PublicCdnUrl, ResolvedZipLocation? DetectedLocation);
 
+internal static class JournalismDecisionStatus
+{
+    public static bool IsApproved(string decision)
+        => string.Equals(decision, "APPROVE", StringComparison.OrdinalIgnoreCase)
+           || string.Equals(decision, "VERIFIED", StringComparison.OrdinalIgnoreCase);
+}
+
 public sealed class SpacesMediaRetentionService
 {
     private readonly IAmazonS3 _s3Client;
@@ -357,7 +364,7 @@ public sealed class JournalismController : ControllerBase
                     return BadRequest(new { message = "Attached media submission not found." });
 
                 var decision = reader.GetString(1);
-                if (!string.Equals(decision, "APPROVE", StringComparison.OrdinalIgnoreCase))
+                if (!JournalismDecisionStatus.IsApproved(decision))
                     return BadRequest(new { message = $"Cannot publish with media in '{decision}' state." });
 
                 publicMediaUrl = reader.IsDBNull(0) ? null : reader.GetString(0);
@@ -510,7 +517,7 @@ public sealed class TransparencyController : ControllerBase
             verificationPipeline = reader.IsDBNull(9) ? "none" : reader.GetString(9),
             humanVerified = !reader.IsDBNull(10) && reader.GetBoolean(10),
             visualSummary = reader.IsDBNull(11) ? null : reader.GetString(11),
-            exifMetadataScrubbed = !reader.IsDBNull(8) && string.Equals(reader.GetString(8), "APPROVE", StringComparison.OrdinalIgnoreCase)
+            exifMetadataScrubbed = !reader.IsDBNull(8) && JournalismDecisionStatus.IsApproved(reader.GetString(8))
         });
     }
 }
@@ -911,7 +918,7 @@ public sealed class AdminModerationController : ControllerBase
                    confidence_score, flags::text, media_transcript, visual_summary,
                    pipeline_used, created_at
             FROM journalism_media_submissions
-            WHERE decision = 'HOLD_FOR_HUMAN'
+            WHERE decision IN ('HOLD_FOR_HUMAN', 'UNDER_REVIEW')
             ORDER BY created_at ASC
             LIMIT 50;
             """;
@@ -966,7 +973,7 @@ public sealed class AdminModerationController : ControllerBase
             var promo = await _spacesService.PromoteAndScrubWithZipAsync(stagingKey, contentType, ct);
             const string approveSql = """
                 UPDATE journalism_media_submissions
-                SET decision = 'APPROVE',
+                SET decision = 'VERIFIED',
                     public_cdn_url = @publicUrl,
                     reviewed_by_admin_id = @adminId,
                     reviewed_at = NOW()
@@ -977,7 +984,7 @@ public sealed class AdminModerationController : ControllerBase
             updateCmd.Parameters.AddWithValue("adminId", adminId);
             updateCmd.Parameters.AddWithValue("id", id);
             await updateCmd.ExecuteNonQueryAsync(ct);
-            return Ok(new { status = "APPROVED", publicCdnUrl = promo.PublicCdnUrl, detectedLocation = promo.DetectedLocation });
+            return Ok(new { status = "VERIFIED", publicCdnUrl = promo.PublicCdnUrl, detectedLocation = promo.DetectedLocation });
         }
 
         await _spacesService.DeleteStagingObjectAsync(stagingKey, ct);

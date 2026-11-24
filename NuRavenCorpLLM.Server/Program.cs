@@ -221,6 +221,7 @@ builder.Services.Configure<WhisperOptions>(builder.Configuration.GetSection("Whi
 builder.Services.Configure<TtsOptions>(builder.Configuration.GetSection("Tts"));
 builder.Services.Configure<BootstrapLoginOptions>(builder.Configuration.GetSection("BootstrapLogin"));
 builder.Services.Configure<JournalismBotSimulationOptions>(builder.Configuration.GetSection("JournalismBotSimulation"));
+builder.Services.Configure<JournalismAutoApprovalOptions>(builder.Configuration.GetSection("JournalismAutoApproval"));
 builder.Services.AddSingleton(jwtSettings);
 builder.Services.AddSingleton<IJwtTokenFactory, JwtTokenFactory>();
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
@@ -327,6 +328,7 @@ builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseravenshareCon
 builder.Services.AddHostedService<AiDataSeedService>();
 builder.Services.AddHostedService<FolderKnowledgeIngestionService>();
 builder.Services.AddHostedService<ChatterLearningBackgroundService>();
+builder.Services.AddHostedService<JournalismAutoApprovalService>();
 builder.Services.AddHostedService<JournalismBotSimulationService>();
 
 var app = builder.Build();
