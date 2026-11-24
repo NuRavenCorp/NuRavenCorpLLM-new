@@ -103,6 +103,25 @@ services:
   - key: OpenAI__RequestTimeoutSeconds
     scope: RUN_TIME
     value: "20"
+  - key: NeurocentricPipeline__BaseUrl
+    scope: RUN_TIME
+    value: ${NEUROCENTRIC_PIPELINE_BASE_URL}
+  - key: NeurocentricPipeline__FeedPath
+    scope: RUN_TIME
+    value: /api/pipeline/feed
+  - key: NeurocentricPipeline__HealthPath
+    scope: RUN_TIME
+    value: /api/pipeline/health
+  - key: NeurocentricPipeline__ApiKey
+    scope: RUN_TIME
+    type: SECRET
+    value: ${NEUROCENTRICAI_APP_KEY}
+  - key: NeurocentricPipeline__SourceAppName
+    scope: RUN_TIME
+    value: nuravencorpllm
+  - key: NeurocentricPipeline__RequestTimeoutSeconds
+    scope: RUN_TIME
+    value: "20"
   - key: FolderKnowledge__RootPath
     scope: RUN_TIME
     value: /data/sites
@@ -113,7 +132,7 @@ services:
     scope: RUN_TIME
     value: "15"
   github:
-    branch: master
+    branch: main
     deploy_on_push: true
     repo: NuRavenCorp/NuRavenCorpLLM
   health_check:
@@ -132,7 +151,7 @@ static_sites:
 - build_command: npm ci && npm run build
   catchall_document: index.html
   github:
-    branch: master
+    branch: main
     deploy_on_push: true
     repo: NuRavenCorp/NuRavenCorpLLM
   name: nuravencorpllm-client

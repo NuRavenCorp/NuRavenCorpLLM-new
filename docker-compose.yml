@@ -102,9 +102,9 @@ services:
       BootstrapLogin__AdminEmail: admin@wiseravenshare.com
       BootstrapLogin__AdminPassword: "1@Chinchin234"
       # NeurocentricAI deep-thinking / deep-learning pipeline
-      NeurocentricPipeline__BaseUrl: http://neurocentricai:8080
+      NeurocentricPipeline__BaseUrl: ${NEUROCENTRIC_PIPELINE_BASE_URL:-http://neurocentricai-server:5100}
       NeurocentricPipeline__FeedPath: /api/pipeline/feed
-      NeurocentricPipeline__HealthPath: /health
+      NeurocentricPipeline__HealthPath: /api/pipeline/health
       NeurocentricPipeline__ApiKey: ${NEUROCENTRICAI_APP_KEY:-}
       NeurocentricPipeline__SourceAppName: nuravencorpllm
       NeurocentricPipeline__RequestTimeoutSeconds: "20"

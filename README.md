@@ -114,6 +114,18 @@ Current flow in this repo is push-based:
 2. Push to `origin/master`
 3. Platform pipeline/deploy hooks pick up the update
 
+### NeuroCentricAI container bridge (DigitalOcean)
+
+NuRavenCorpLLM is wired to call NeuroCentricAI through the `NeurocentricPipeline` settings.  
+Set these runtime env vars in the NuRavenCorpLLM app:
+
+- `NeurocentricPipeline__BaseUrl` (example: `https://<your-neurocentric-service>/`)
+- `NeurocentricPipeline__FeedPath=/api/pipeline/feed`
+- `NeurocentricPipeline__HealthPath=/api/pipeline/health`
+- `NeurocentricPipeline__ApiKey=<shared X-NR-App-Key>`
+
+Set the same shared key in NeuroCentricAI as `CrossApp__ApiKey` so both containers trust each other.
+
 Recommended post-deploy smoke checks:
 - `GET /api/neurocentric/pipeline/health`
 - assistant conversation/send path

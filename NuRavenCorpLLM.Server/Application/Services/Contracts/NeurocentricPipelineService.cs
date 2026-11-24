@@ -5,9 +5,9 @@ namespace NuRavenCorpLLM.Application.Services.Contracts;
 
 public sealed class NeurocentricPipelineOptions
 {
-    public string BaseUrl { get; set; } = "http://neurocentricai:8080";
+    public string BaseUrl { get; set; } = "http://neurocentricai-server:5100";
     public string FeedPath { get; set; } = "/api/pipeline/feed";
-    public string HealthPath { get; set; } = "/health";
+    public string HealthPath { get; set; } = "/api/pipeline/health";
     public string ApiKey { get; set; } = string.Empty;
     public string SourceAppName { get; set; } = "nuravencorpllm";
     public int RequestTimeoutSeconds { get; set; } = 20;
