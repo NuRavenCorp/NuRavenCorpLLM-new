@@ -1,0 +1,17 @@
+{
+  "source_dir": "G:\\NuRavenCorpLLM\\data\\interop\\from_neurocentricai\\security_dual_training_raw",
+  "input_files": [
+    "G:\\NuRavenCorpLLM\\data\\interop\\from_neurocentricai\\security_dual_training_raw\\security_dual_train.jsonl",
+    "G:\\NuRavenCorpLLM\\data\\interop\\from_neurocentricai\\security_dual_training_raw\\security_dual_train_commenced_20261118-150641.jsonl",
+    "G:\\NuRavenCorpLLM\\data\\interop\\from_neurocentricai\\security_dual_training_raw\\security_dual_train_commenced_clean_20261118-150752.jsonl",
+    "G:\\NuRavenCorpLLM\\data\\interop\\from_neurocentricai\\security_dual_training_raw\\fineweb_sample.txt"
+  ],
+  "rows_scanned": 112849,
+  "rows_kept": 7654,
+  "rows_skipped": 94798,
+  "train_count": 7272,
+  "val_count": 382,
+  "val_split": 0.05,
+  "brain_region": "prefrontal_cortex",
+  "brain_function": "reasoning"
+}

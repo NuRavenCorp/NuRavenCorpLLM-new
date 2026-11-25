@@ -1,0 +1,20 @@
+{
+  "created_at_utc": "2026-11-20T03:50:24.762519+00:00",
+  "brain_region": "cortex",
+  "brain_function": "general",
+  "model_id": "Qwen/Qwen2.5-0.5B-Instruct",
+  "dataset_id": ".\\data\\finetune_persona_sft\\combined_train.jsonl",
+  "mistake_dataset": null,
+  "mistake_multiplier": 3,
+  "output_dir": ".\\qwen-coder-persona",
+  "max_steps": 300,
+  "batch_size": 1,
+  "gradient_accumulation": 1,
+  "effective_batch_size": 1,
+  "max_seq_len": 768,
+  "learning_rate": 0.0002,
+  "device": "cpu",
+  "use_gpu": false,
+  "use_4bit": false,
+  "dataset_examples": 2280
+}

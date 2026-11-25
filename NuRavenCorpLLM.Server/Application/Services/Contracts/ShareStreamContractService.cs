@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using NuRavenCorpLLM.Application.Services.Moderation;
 
 namespace NuRavenCorpLLM.Application.Services.Contracts;
 
@@ -42,14 +43,17 @@ public sealed class ShareStreamContractService : IShareStreamContractService
 {
     private readonly HttpClient _httpClient;
     private readonly ShareStreamContractOptions _options;
+    private readonly IContentModerationAgent _moderationAgent;
     private readonly ILogger<ShareStreamContractService> _logger;
 
     public ShareStreamContractService(
         HttpClient httpClient,
         IConfiguration configuration,
+        IContentModerationAgent moderationAgent,
         ILogger<ShareStreamContractService> logger)
     {
         _httpClient = httpClient;
+        _moderationAgent = moderationAgent;
         _logger = logger;
         _options = configuration.GetSection("ShareStreamContract").Get<ShareStreamContractOptions>()
             ?? new ShareStreamContractOptions();
@@ -60,6 +64,36 @@ public sealed class ShareStreamContractService : IShareStreamContractService
         if (string.IsNullOrWhiteSpace(request.Title) || string.IsNullOrWhiteSpace(request.AssetUrl))
         {
             throw new InvalidOperationException("Title and AssetUrl are required.");
+        }
+
+        // Automatic content moderation before allowing content into WiseRavenStream
+        var moderationDecision = await _moderationAgent.InspectAsync(new ContentModerationRequest(
+            ContentId: request.TransferId,
+            Title: request.Title,
+            Description: request.Description,
+            MediaUrl: request.AssetUrl,
+            ThumbnailUrl: request.PosterUrl,
+            SourceApp: "WiseRavenShare",
+            ContentType: "video",
+            Tags: request.Tags), ct);
+
+        if (!moderationDecision.IsApproved)
+        {
+            _logger.LogWarning("WiseRaven Content Moderation Agent rejected offload for '{Title}': {Reason}",
+                request.Title, moderationDecision.Reason);
+
+            return new ShareToStreamOffloadResult
+            {
+                AcceptedByStream = false,
+                StreamStatusCode = 422,
+                StreamBody = JsonSerializer.Serialize(new
+                {
+                    error = "Content moderation rejected by WiseRaven Safety Agent.",
+                    reason = moderationDecision.Reason,
+                    flags = moderationDecision.Flags,
+                    nudityDetected = moderationDecision.NudityDetected
+                })
+            };
         }
 
         EnsureStreamSigningConfigured();

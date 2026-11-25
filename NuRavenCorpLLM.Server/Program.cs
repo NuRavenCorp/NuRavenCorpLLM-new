@@ -314,6 +314,8 @@ builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.MediaAgent.IA
     NuRavenCorpLLM.Application.Services.MediaAgent.AgentToolExecutor>();
 builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.Contracts.IShareStreamContractService,
     NuRavenCorpLLM.Application.Services.Contracts.ShareStreamContractService>();
+builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.Moderation.IContentModerationAgent,
+    NuRavenCorpLLM.Application.Services.Moderation.ContentModerationAgent>();
 builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.Contracts.INeurocentricPipelineService,
     NuRavenCorpLLM.Application.Services.Contracts.NeurocentricPipelineService>();
 builder.Services.AddSingleton<NuRavenCorpLLM.Controllers.SpacesMediaRetentionService>();

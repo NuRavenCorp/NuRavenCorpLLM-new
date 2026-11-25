@@ -1,0 +1,21 @@
+{
+  "total_train": 14250,
+  "total_val": 750,
+  "train_per_source": {
+    "python-alpaca": 4748,
+    "swe-smith": 4761,
+    "codefeedback": 4741
+  },
+  "val_per_source": {
+    "python-alpaca": 252,
+    "swe-smith": 239,
+    "codefeedback": 259
+  },
+  "raw_downloaded": {
+    "agentic-coding": 0,
+    "swe-smith": 5000,
+    "nika": 0,
+    "codefeedback": 5000,
+    "python-alpaca": 5000
+  }
+}
