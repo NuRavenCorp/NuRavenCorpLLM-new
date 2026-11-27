@@ -1,5 +1,6 @@
 using Npgsql;
 using NuRavenCorpLLM.Controllers;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace NuRavenCorpLLM.Application.Services.Journalism;
@@ -11,6 +12,7 @@ public sealed class JournalismAutoApprovalOptions
     public string ReviewerId { get; set; } = "nuravencorpllm_agent";
     public bool AutoPromoteToMainFeed { get; set; } = true;
     public bool RequireIntegrityScan { get; set; } = true;
+    public bool UseFocusedVerificationChecks { get; set; } = true;
     public string[] IntegrityVerificationCriteria { get; set; } =
     [
         "No explicit hate speech or targeted demeaning language.",
@@ -23,6 +25,21 @@ public sealed class JournalismAutoApprovalOptions
     [
         "kill", "bomb", "doxx", "password", "credit card", "social security",
         "deepfake", "fabricated", "hoax", "race war", "exterminate"
+    ];
+    public string[] VeracityRiskKeywords { get; set; } =
+    [
+        "unverified", "cannot verify", "unable to verify", "false claim",
+        "misleading", "contradicted by", "no source", "fabricated"
+    ];
+    public string[] ContradictionKeywords { get; set; } =
+    [
+        "contradiction", "contradictory", "inconsistent", "conflicting",
+        "mismatch", "disagrees with"
+    ];
+    public string[] NudityKeywords { get; set; } =
+    [
+        "nudity", "nude", "naked", "explicit sexual", "porn", "nsfw",
+        "contains_nudity", "nuditydetected"
     ];
     public bool EnableQualityGradient { get; set; } = true;
     public QualityGradientStage[] QualityGradientStages { get; set; } =
@@ -181,7 +198,10 @@ public sealed class JournalismAutoApprovalService : BackgroundService
                 await using var holdCmd = new NpgsqlCommand(holdForGrowthSql, conn);
                 holdCmd.Parameters.AddWithValue("id", item.Id);
                 holdCmd.Parameters.AddWithValue("reviewerId", options.ReviewerId);
-                holdCmd.Parameters.AddWithValue("reason", $"Needs growth-stage revision: stage '{integrity.Stage.StageName}' allows up to {integrity.Stage.MaxAllowedRiskMatches} risk matches; found {integrity.Matches.Count}.");
+                var matchedSignals = integrity.Matches.Count == 0
+                    ? "none"
+                    : string.Join(", ", integrity.Matches);
+                holdCmd.Parameters.AddWithValue("reason", $"Verification hold: stage '{integrity.Stage.StageName}' allows up to {integrity.Stage.MaxAllowedRiskMatches} risk matches; found {integrity.Matches.Count}. Signals: {matchedSignals}.");
                 await holdCmd.ExecuteNonQueryAsync(ct);
                 continue;
             }
@@ -336,7 +356,26 @@ public sealed class JournalismAutoApprovalService : BackgroundService
         IReadOnlyCollection<IntegrityCriterion> criteria,
         JournalistProgressProfile profile)
     {
-        if (!options.RequireIntegrityScan || criteria.Count == 0)
+        if (!options.RequireIntegrityScan)
+        {
+            return new IntegrityScanResult(true, new List<string>(), new QualityGradientStage());
+        }
+
+        if (options.UseFocusedVerificationChecks)
+        {
+            var focusedMatches = EvaluateFocusedVerification(submission, options);
+            var focusedCompliant = focusedMatches.Count == 0;
+            return new IntegrityScanResult(
+                focusedCompliant,
+                focusedMatches,
+                new QualityGradientStage
+                {
+                    StageName = "focused-veracity-nudity",
+                    MaxAllowedRiskMatches = 0
+                });
+        }
+
+        if (criteria.Count == 0)
         {
             return new IntegrityScanResult(true, new List<string>(), new QualityGradientStage());
         }
@@ -382,6 +421,98 @@ public sealed class JournalismAutoApprovalService : BackgroundService
         var uniqueMatches = matches.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var isCompliant = uniqueMatches.Count <= stage.MaxAllowedRiskMatches;
         return new IntegrityScanResult(isCompliant, uniqueMatches, stage);
+    }
+
+    private static List<string> EvaluateFocusedVerification(
+        PendingSubmission submission,
+        JournalismAutoApprovalOptions options)
+    {
+        var failures = new List<string>();
+        var normalizedCorpus = BuildCorpus(submission);
+        var visualCorpus = BuildVisualCorpus(submission);
+
+        if (HasKeywordMatch(visualCorpus, options.NudityKeywords) || FlagsContainNudity(submission.FlagsJson))
+        {
+            failures.Add("nudity-detected");
+        }
+
+        if (HasKeywordMatch(normalizedCorpus, options.ContradictionKeywords))
+        {
+            failures.Add("contradiction-detected");
+        }
+
+        if (HasKeywordMatch(normalizedCorpus, options.VeracityRiskKeywords))
+        {
+            failures.Add("veracity-risk-detected");
+        }
+
+        return failures;
+    }
+
+    private static string BuildCorpus(PendingSubmission submission)
+        => string.Join(
+            " | ",
+            new[]
+            {
+                submission.UserCaption,
+                submission.MediaTranscript,
+                submission.VisualSummary,
+                submission.FlagsJson
+            }.Where(x => !string.IsNullOrWhiteSpace(x))).ToLowerInvariant();
+
+    private static string BuildVisualCorpus(PendingSubmission submission)
+        => string.Join(
+            " | ",
+            new[]
+            {
+                submission.VisualSummary,
+                submission.FlagsJson
+            }.Where(x => !string.IsNullOrWhiteSpace(x))).ToLowerInvariant();
+
+    private static bool HasKeywordMatch(string corpus, IEnumerable<string> keywords)
+    {
+        foreach (var keyword in keywords.Where(k => !string.IsNullOrWhiteSpace(k)))
+        {
+            if (corpus.Contains(keyword.Trim().ToLowerInvariant(), StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool FlagsContainNudity(string? flagsJson)
+    {
+        if (string.IsNullOrWhiteSpace(flagsJson))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(flagsJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                if (doc.RootElement.TryGetProperty("nudityDetected", out var nudityDetected) &&
+                    nudityDetected.ValueKind == JsonValueKind.True)
+                {
+                    return true;
+                }
+
+                if (doc.RootElement.TryGetProperty("contains_nudity", out var containsNudity) &&
+                    containsNudity.ValueKind == JsonValueKind.True)
+                {
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+            // Keep running with keyword-based checks when flags payload is non-JSON text.
+        }
+
+        return false;
     }
 
     private static QualityGradientStage ResolveQualityStage(
