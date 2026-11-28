@@ -26,6 +26,11 @@ public class ApplicationDbContext : DbContext
     public DbSet<KaraokeTrack> KaraokeTracks => Set<KaraokeTrack>();
     public DbSet<KaraokeSongFile> KaraokeSongFiles => Set<KaraokeSongFile>();
     public DbSet<LiveStreamSession> LiveStreamSessions => Set<LiveStreamSession>();
+    public DbSet<AgentChatMessage> AgentChatMessages => Set<AgentChatMessage>();
+    public DbSet<AgentSessionSummary> AgentSessionSummaries => Set<AgentSessionSummary>();
+    public DbSet<AgentUserMemory> AgentUserMemories => Set<AgentUserMemory>();
+    public DbSet<AgentChatSession> AgentChatSessions => Set<AgentChatSession>();
+    public DbSet<AgentKnowledgeChunk> AgentKnowledgeChunks => Set<AgentKnowledgeChunk>();
 
     public DbSet<DataQuery> DataQueries => Set<DataQuery>();
     public DbSet<DataQueryTemplate> DataQueryTemplates => Set<DataQueryTemplate>();
@@ -99,6 +104,47 @@ public class ApplicationDbContext : DbContext
         {
             entity.ToTable("live_stream_sessions");
             entity.HasIndex(x => new { x.OwnerUserId, x.IsLive, x.UpdatedAt });
+        });
+        modelBuilder.Entity<AgentChatMessage>(entity =>
+        {
+            entity.ToTable("agent_chat_messages");
+            entity.HasKey(x => x.Id);
+            entity.HasIndex(x => new { x.SessionId, x.IsSummarized, x.CreatedAt });
+            entity.HasIndex(x => new { x.UserId, x.AgentId, x.CreatedAt });
+            entity.Property(x => x.Role).HasMaxLength(24);
+            entity.Property(x => x.AgentId).HasMaxLength(120);
+        });
+        modelBuilder.Entity<AgentSessionSummary>(entity =>
+        {
+            entity.ToTable("agent_session_summaries");
+            entity.HasKey(x => x.SessionId);
+        });
+        modelBuilder.Entity<AgentUserMemory>(entity =>
+        {
+            entity.ToTable("agent_user_memories");
+            entity.HasKey(x => x.Id);
+            entity.HasIndex(x => new { x.UserId, x.AgentId });
+            entity.Property(x => x.AgentId).HasMaxLength(120);
+            entity.Property(x => x.Category).HasMaxLength(48);
+            entity.Property(x => x.Embedding).HasColumnName("Embedding");
+        });
+        modelBuilder.Entity<AgentChatSession>(entity =>
+        {
+            entity.ToTable("agent_chat_sessions");
+            entity.HasKey(x => x.SessionId);
+            entity.HasIndex(x => new { x.UserId, x.AgentId, x.UpdatedAt });
+            entity.Property(x => x.AgentId).HasMaxLength(120);
+            entity.Property(x => x.Title).HasMaxLength(160);
+        });
+        modelBuilder.Entity<AgentKnowledgeChunk>(entity =>
+        {
+            entity.ToTable("agent_knowledge_chunks");
+            entity.HasKey(x => x.Id);
+            entity.HasIndex(x => new { x.UserId, x.AgentId });
+            entity.HasIndex(x => new { x.UserId, x.FileName });
+            entity.Property(x => x.AgentId).HasMaxLength(120);
+            entity.Property(x => x.FileName).HasMaxLength(260);
+            entity.Property(x => x.Embedding).HasColumnName("Embedding");
         });
     }
 }
