@@ -367,11 +367,13 @@ builder.Services.AddSingleton<IChatClient>(sp =>
     var general = ((IChatClient)new OllamaApiClient(new Uri(ollamaUrl), generalModel))
         .AsBuilder()
         .UseLogging(loggerFactory)
+        .UseFunctionInvocation()
         .Build();
 
     var code = ((IChatClient)new OllamaApiClient(new Uri(ollamaUrl), codeModel))
         .AsBuilder()
         .UseLogging(loggerFactory)
+        .UseFunctionInvocation()
         .Build();
 
     return new NeurocentricAI.Api.Routing.RoutingChatClient(router, general, code);
@@ -382,9 +384,10 @@ builder.Services.AddSingleton<NeurocentricAI.Api.Ingestion.IDocumentParser, Neur
 builder.Services.AddSingleton<NeurocentricAI.Api.Ingestion.IDocumentParser, NeurocentricAI.Api.Ingestion.PdfParser>();
 builder.Services.AddScoped<NeurocentricAI.Api.Ingestion.IChunker, NeurocentricAI.Api.Ingestion.TokenChunker>();
 builder.Services.AddHttpClient<NeurocentricAI.Api.Ingestion.IEmbedder, NeurocentricAI.Api.Ingestion.OllamaEmbedder>();
-builder.Services.AddHttpClient<NeurocentricAI.Api.Retrieval.IReranker, NeurocentricAI.Api.Retrieval.LlmReranker>();
+builder.Services.AddHttpClient<NeurocentricAI.Api.Retrieval.IReranker, NeurocentricAI.Api.Retrieval.BatchReranker>();
 builder.Services.AddScoped<NeurocentricAI.Api.Retrieval.IRetriever, NeurocentricAI.Api.Retrieval.HybridRetriever>();
 builder.Services.AddScoped<NeurocentricAI.Api.Retrieval.AgenticRetriever>();
+builder.Services.AddScoped<NeurocentricAI.Api.Retrieval.RetrieveTool>();
 builder.Services.AddSingleton<NeurocentricAI.Api.Conversations.TitleGenerator>();
 builder.Services.AddHostedService<NeurocentricAI.Api.Routing.CentroidRefresher>();
 builder.Services.AddHostedService<NeurocentricAI.Api.Ingestion.IngestionWorker>();
@@ -510,6 +513,7 @@ app.UseCors("FrontendDev");
 
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseMiddleware<NeurocentricAI.Api.Observability.AuditMiddleware>();
 
 app.MapControllers();
 app.MapHub<AssistantHub>("/hubs/assistant");
@@ -1192,6 +1196,41 @@ CREATE INDEX IF NOT EXISTS "IX_nc_routing_feedback_created"
     ON nc_routing_feedback ("CreatedUtc");
 CREATE INDEX IF NOT EXISTS "IX_nc_routing_feedback_target_accepted"
     ON nc_routing_feedback ("ChosenTarget", "Accepted");
+
+CREATE TABLE IF NOT EXISTS nc_audit_entries (
+    "Id" uuid PRIMARY KEY,
+    "UserId" uuid NULL,
+    "Path" character varying(500) NOT NULL DEFAULT '',
+    "Method" character varying(10) NOT NULL DEFAULT '',
+    "StatusCode" integer NOT NULL DEFAULT 0,
+    "Ip" character varying(64) NULL,
+    "Timestamp" timestamp with time zone NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE nc_audit_entries ADD COLUMN IF NOT EXISTS "UserId" uuid NULL;
+ALTER TABLE nc_audit_entries ADD COLUMN IF NOT EXISTS "StatusCode" integer NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS nc_query_logs (
+    "Id" uuid PRIMARY KEY,
+    "UserId" uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+    "ConversationId" uuid NOT NULL,
+    "Query" text NOT NULL DEFAULT '',
+    "KnowledgeBaseId" uuid NULL,
+    "RetrievedChunkIdsJson" text NULL,
+    "CitedChunkIdsJson" text NULL,
+    "ModelTarget" character varying(64) NOT NULL DEFAULT '',
+    "UserRating" integer NULL,
+    "CreatedUtc" timestamp with time zone NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS "IX_nc_audit_entries_user"
+    ON nc_audit_entries ("UserId");
+CREATE INDEX IF NOT EXISTS "IX_nc_audit_entries_timestamp"
+    ON nc_audit_entries ("Timestamp");
+CREATE INDEX IF NOT EXISTS "IX_nc_query_logs_user_created"
+    ON nc_query_logs ("UserId", "CreatedUtc");
+CREATE INDEX IF NOT EXISTS "IX_nc_query_logs_conversation"
+    ON nc_query_logs ("ConversationId");
 """;
     db.Database.ExecuteSqlRaw(sql);
 }

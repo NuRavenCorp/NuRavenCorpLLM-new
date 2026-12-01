@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using NeurocentricAI.Api.Data;
+using NeurocentricAI.Api.Observability;
 
 namespace NeurocentricAI.Api.Ingestion;
 
@@ -51,7 +52,7 @@ public static class IngestionEndpoints
 
             await queue.EnqueueAsync(new IngestionJob(doc.Id), ct);
             return Results.Ok(new { doc.Id });
-        }).DisableAntiforgery().RequireAuthorization();
+        }).DisableAntiforgery().RequireAuthorization().WithMetadata(new AuditAttribute());
 
         app.MapGet("/api/documents/{id:guid}", async (Guid id, AppDbContext db, CancellationToken ct) =>
             await db.Documents.FindAsync([id], ct) is { } document

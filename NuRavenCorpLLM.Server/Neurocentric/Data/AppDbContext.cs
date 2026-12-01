@@ -29,6 +29,8 @@ public sealed class AppDbContext(
     public DbSet<Document> Documents => Set<Document>();
     public DbSet<Chunk> Chunks => Set<Chunk>();
     public DbSet<RoutingFeedback> RoutingFeedback => Set<RoutingFeedback>();
+    public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
+    public DbSet<QueryLog> QueryLogs => Set<QueryLog>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -89,6 +91,29 @@ public sealed class AppDbContext(
             entity.Property(x => x.ChosenTarget).HasMaxLength(64);
             entity.HasIndex(x => x.CreatedUtc);
             entity.HasIndex(x => new { x.ChosenTarget, x.Accepted });
+        });
+
+        builder.Entity<AuditEntry>(entity =>
+        {
+            entity.ToTable("nc_audit_entries");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Path).HasMaxLength(500);
+            entity.Property(x => x.Method).HasMaxLength(10);
+            entity.Property(x => x.Ip).HasMaxLength(64);
+            entity.HasIndex(x => x.UserId);
+            entity.HasIndex(x => x.Timestamp);
+        });
+
+        builder.Entity<QueryLog>(entity =>
+        {
+            entity.ToTable("nc_query_logs");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Query).HasColumnType("text");
+            entity.Property(x => x.RetrievedChunkIdsJson).HasColumnType("text");
+            entity.Property(x => x.CitedChunkIdsJson).HasColumnType("text");
+            entity.Property(x => x.ModelTarget).HasMaxLength(64);
+            entity.HasIndex(x => new { x.UserId, x.CreatedUtc });
+            entity.HasIndex(x => x.ConversationId);
         });
     }
 }

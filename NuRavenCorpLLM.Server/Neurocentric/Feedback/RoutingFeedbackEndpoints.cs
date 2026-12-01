@@ -1,4 +1,5 @@
 using NeurocentricAI.Api.Data;
+using NeurocentricAI.Api.Observability;
 
 namespace NeurocentricAI.Api.Feedback;
 
@@ -27,7 +28,7 @@ public static class RoutingFeedbackEndpoints
             });
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { ok = true });
-        }).RequireAuthorization();
+        }).RequireAuthorization().WithMetadata(new AuditAttribute());
 
         return app;
     }

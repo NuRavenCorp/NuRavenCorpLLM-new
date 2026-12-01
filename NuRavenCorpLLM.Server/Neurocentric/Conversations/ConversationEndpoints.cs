@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using NeurocentricAI.Api.Data;
+using NeurocentricAI.Api.Observability;
 
 namespace NeurocentricAI.Api.Conversations;
 
@@ -55,7 +56,7 @@ public static class ConversationEndpoints
             db.Conversations.Add(conversation);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { conversation.Id, conversation.Title, conversation.KnowledgeBaseId });
-        }).RequireAuthorization();
+        }).RequireAuthorization().WithMetadata(new AuditAttribute());
 
         app.MapGet("/api/conversations/{id:guid}/messages", async (
             Guid id,

@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
@@ -20,6 +21,7 @@ public sealed class ChatHub(
     IChatClient chat,
     AppDbContext db,
     AgenticRetriever retriever,
+    RetrieveTool retrieveTool,
     TitleGenerator titleGenerator,
     ILogger<ChatHub> log) : Hub
 {
@@ -32,6 +34,12 @@ public sealed class ChatHub(
         if (conversation is null)
         {
             throw new HubException("conversation not found");
+        }
+
+        Guid? userId = null;
+        {
+            var raw = Context.User?.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (Guid.TryParse(raw, out var parsed)) userId = parsed;
         }
 
         var history = await db.Messages
@@ -52,6 +60,7 @@ public sealed class ChatHub(
         });
         await db.SaveChangesAsync(ct);
 
+        // ---- initial retrieval (eager, before streaming) ----
         var allHits = new List<RetrievedChunk>();
         if (conversation.KnowledgeBaseId is Guid knowledgeBaseId)
         {
@@ -59,93 +68,51 @@ public sealed class ChatHub(
             {
                 using var activity = Telemetry.Source.StartActivity("retrieve");
                 activity?.SetTag("kbId", knowledgeBaseId);
-                var firstStep = await retriever.RunAsync(knowledgeBaseId, message, ct);
-                activity?.SetTag("hits", firstStep.Results.Count);
-                allHits.AddRange(firstStep.Results);
+                var step = await retriever.RunAsync(knowledgeBaseId, message, ct);
+                activity?.SetTag("hits", step.Results.Count);
+                allHits.AddRange(step.Results);
             }
             catch (Exception ex)
             {
-                log.LogWarning(ex, "Retrieval failed for conversation {ConversationId}", conversationId);
+                log.LogWarning(ex, "Initial retrieval failed for conversation {ConversationId}", conversationId);
             }
         }
 
-        IReadOnlyList<RetrievedChunk> hits = allHits;
-        if (hits.Count > 0)
+        if (allHits.Count > 0)
         {
             var context = string.Join(
                 "\n\n---\n\n",
-                hits.Select((hit, index) => $"[{index + 1}] {hit.Text}"));
+                allHits.Select((hit, index) => $"[{index + 1}] {hit.Text}"));
 
             history.Insert(0, new ChatMessage(
                 ChatRole.System,
-                "Answer using the following retrieved context when relevant. Cite sources with [n] where n is the context index.\n\n"
+                "Answer using the following retrieved context when relevant. Cite sources with [n].\n\n"
                 + context));
         }
 
+        // ---- structured function-call retrieval (the model decides when to call more) ----
+        // UseFunctionInvocation() on the IChatClient builder handles the call-return-continue loop.
+        var options = new ChatOptions();
+        if (conversation.KnowledgeBaseId is Guid kbId)
+        {
+            // The tool's kbId is captured in the closure; the model only provides `query`.
+            options.Tools = [retrieveTool.ForKnowledgeBase(kbId, ct)];
+        }
+
+        // ---- stream tokens ----
         var text = new StringBuilder();
-        var tokenBuffer = new StringBuilder();
-        var retrievedCount = allHits.Count;
-        var restart = false;
-        await foreach (var update in chat.GetStreamingResponseAsync(history, cancellationToken: ct))
+        await foreach (var update in chat.GetStreamingResponseAsync(history, options, ct))
         {
             if (string.IsNullOrEmpty(update.Text))
             {
                 continue;
             }
 
-            tokenBuffer.Append(update.Text);
             text.Append(update.Text);
-
-            if (tokenBuffer.Length > 30 && tokenBuffer.ToString().Contains("RETRIEVE:", StringComparison.Ordinal))
-            {
-                var full = tokenBuffer.ToString();
-                var marker = full.IndexOf("RETRIEVE:", StringComparison.Ordinal);
-                var lineEnd = full.IndexOf('\n', marker);
-                var retrieveQuery = (lineEnd == -1 ? full[(marker + 9)..] : full[(marker + 9)..lineEnd]).Trim();
-                if (!string.IsNullOrWhiteSpace(retrieveQuery) && conversation.KnowledgeBaseId is Guid nextKbId)
-                {
-                    try
-                    {
-                        using var activity = Telemetry.Source.StartActivity("retrieve");
-                        activity?.SetTag("kbId", nextKbId);
-                        var secondStep = await retriever.RunAsync(nextKbId, retrieveQuery, ct);
-                        activity?.SetTag("hits", secondStep.Results.Count);
-                        allHits.AddRange(secondStep.Results);
-                        history.Insert(0, new ChatMessage(
-                            ChatRole.System,
-                            "Additional context:\n" + string.Join(
-                                "\n\n",
-                                secondStep.Results.Select((hit, index) => $"[{retrievedCount + index + 1}] {hit.Text}"))));
-                        retrievedCount += secondStep.Results.Count;
-                        tokenBuffer.Clear();
-                        text.Clear();
-                        restart = true;
-                        break;
-                    }
-                    catch (Exception ex)
-                    {
-                        log.LogWarning(ex, "Agentic retrieval failed for conversation {ConversationId}", conversationId);
-                    }
-                }
-            }
-
             yield return new StreamEvent("token", update.Text, null);
         }
 
-        if (restart)
-        {
-            await foreach (var update in chat.GetStreamingResponseAsync(history, cancellationToken: ct))
-            {
-                if (string.IsNullOrEmpty(update.Text))
-                {
-                    continue;
-                }
-
-                text.Append(update.Text);
-                yield return new StreamEvent("token", update.Text, null);
-            }
-        }
-
+        // ---- persist assistant message + citations ----
         var citations = allHits
             .Select(hit => new CitationPayload(
                 hit.ChunkId,
@@ -162,6 +129,27 @@ public sealed class ChatHub(
             Text = assistantText,
             CitationsJson = citations.Length > 0 ? JsonSerializer.Serialize(citations) : null
         });
+
+        // ---- query log (offline evaluation) ----
+        if (userId.HasValue)
+        {
+            db.QueryLogs.Add(new QueryLog
+            {
+                Id = Guid.NewGuid(),
+                UserId = userId.Value,
+                ConversationId = conversationId,
+                Query = message,
+                KnowledgeBaseId = conversation.KnowledgeBaseId,
+                RetrievedChunkIdsJson = allHits.Count > 0
+                    ? JsonSerializer.Serialize(allHits.Select(h => h.ChunkId))
+                    : null,
+                CitedChunkIdsJson = citations.Length > 0
+                    ? JsonSerializer.Serialize(citations.Select(c => c.ChunkId))
+                    : null,
+                ModelTarget = "General"
+            });
+        }
+
         await db.SaveChangesAsync(ct);
 
         var messageCount = await db.Messages.CountAsync(m => m.ConversationId == conversationId, ct);
@@ -175,3 +163,4 @@ public sealed class ChatHub(
         log.LogInformation("Streamed response for conversation {ConversationId}", conversationId);
     }
 }
+
