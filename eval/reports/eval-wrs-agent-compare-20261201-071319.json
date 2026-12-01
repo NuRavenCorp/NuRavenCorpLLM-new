@@ -1,0 +1,244 @@
+{
+  "timestamp": "20261201-071319",
+  "adapter_dir": "./qwen-agent-wiseravenshare",
+  "base_model_id": "Qwen/Qwen2.5-Coder-7B-Instruct",
+  "baseline": {
+    "summary": {
+      "label": "baseline",
+      "n": 8,
+      "name_match_rate": 0.125,
+      "json_valid_rate": 1.0,
+      "json_schema_pass_rate": 1.0,
+      "avg_keyword_recall": 0.3333
+    },
+    "details": [
+      {
+        "id": "tool-post-1",
+        "prompt": "Publish a post saying 'karaoke finals start now' with hashtags karaoke and live.",
+        "reference": "{\"name\":\"create_social_post\",\"arguments\":{\"content\":\"karaoke finals start now\",\"hashtags\":[\"karaoke\",\"live\"],\"user_id\":\"agent\",\"require_approval\":true}}",
+        "generated": "{\n  \"name\": \"publish_post\",\n  \"arguments\": {\n    \"content\": \"Karaoke finals start now! \ud83c\udfa4\ud83c\udfa4 #karaoke #live\"\n  }\n}",
+        "ref_name": "create_social_post",
+        "gen_name": "publish_post",
+        "name_match": 0,
+        "json_valid": 1,
+        "json_schema_pass": 1,
+        "keyword_recall": 0.0,
+        "elapsed_s": 47.45
+      },
+      {
+        "id": "tool-comment-1",
+        "prompt": "Comment on post 842 with text 'Great track quality'.",
+        "reference": "{\"name\":\"post_comment\",\"arguments\":{\"post_id\":\"842\",\"content\":\"Great track quality\",\"user_id\":\"agent\",\"require_approval\":true}}",
+        "generated": "{\n  \"name\": \"comment_on_post\",\n  \"arguments\": {\n    \"post_id\": 842,\n    \"text\": \"Great track quality\"\n  }\n}",
+        "ref_name": "post_comment",
+        "gen_name": "comment_on_post",
+        "name_match": 0,
+        "json_valid": 1,
+        "json_schema_pass": 1,
+        "keyword_recall": 0.3333,
+        "elapsed_s": 45.56
+      },
+      {
+        "id": "tool-dm-1",
+        "prompt": "Send user 19 a DM saying 'Thanks for joining the stream'.",
+        "reference": "{\"name\":\"send_direct_message\",\"arguments\":{\"recipient_id\":\"19\",\"message_text\":\"Thanks for joining the stream\",\"sender_id\":\"1\",\"require_approval\":true}}",
+        "generated": "{\n  \"name\": \"sendDM\",\n  \"arguments\": {\n    \"userId\": \"19\",\n    \"message\": \"Thanks for joining the stream\"\n  }\n}",
+        "ref_name": "send_direct_message",
+        "gen_name": "senddm",
+        "name_match": 0,
+        "json_valid": 1,
+        "json_schema_pass": 1,
+        "keyword_recall": 0.0,
+        "elapsed_s": 43.64
+      },
+      {
+        "id": "tool-notify-1",
+        "prompt": "Fetch unread notifications for user 27.",
+        "reference": "{\"name\":\"fetch_unread_notifications\",\"arguments\":{\"user_id\":\"27\",\"limit\":15}}",
+        "generated": "{\n  \"name\": \"fetch_notifications\",\n  \"arguments\": {\n    \"user_id\": 27,\n    \"status\": \"unread\"\n  }\n}",
+        "ref_name": "fetch_unread_notifications",
+        "gen_name": "fetch_notifications",
+        "name_match": 0,
+        "json_valid": 1,
+        "json_schema_pass": 1,
+        "keyword_recall": 0.3333,
+        "elapsed_s": 24.99
+      },
+      {
+        "id": "tool-partials-1",
+        "prompt": "Get engagement partials for post 555 with 1800 views.",
+        "reference": "{\"name\":\"get_post_partials\",\"arguments\":{\"post_id\":\"555\",\"views\":1800}}",
+        "generated": "{\n  \"name\": \"getEngagementPartials\",\n  \"arguments\": {\n    \"postId\": \"555\",\n    \"views\": 1800\n  }\n}",
+        "ref_name": "get_post_partials",
+        "gen_name": "getengagementpartials",
+        "name_match": 0,
+        "json_valid": 1,
+        "json_schema_pass": 1,
+        "keyword_recall": 0.3333,
+        "elapsed_s": 46.96
+      },
+      {
+        "id": "tool-chat-1",
+        "prompt": "Retrieve the latest 20 chat messages from conversation conv_901 for user 77.",
+        "reference": "{\"name\":\"get_recent_chat\",\"arguments\":{\"conversation_id\":\"conv_901\",\"user_id\":\"77\",\"limit\":20}}",
+        "generated": "{\n  \"name\": \"get_chat_messages\",\n  \"arguments\": {\n    \"conversation_id\": \"conv_901\",\n    \"user_id\": \"77\",\n    \"limit\": 20\n  }\n}",
+        "ref_name": "get_recent_chat",
+        "gen_name": "get_chat_messages",
+        "name_match": 0,
+        "json_valid": 1,
+        "json_schema_pass": 1,
+        "keyword_recall": 0.6667,
+        "elapsed_s": 54.49
+      },
+      {
+        "id": "tool-karaoke-1",
+        "prompt": "Queue karaoke generation for song_1223 from E:/uploads/karaoke/midnight.wav and auto-announce it.",
+        "reference": "{\"name\":\"queue_karaoke_job\",\"arguments\":{\"song_id\":\"song_1223\",\"audio_path\":\"E:/uploads/karaoke/midnight.wav\",\"audio_url\":\"https://cdn.wiseravenshare.com/karaoke/song_1223/input.wav\",\"channel\":\"default\",\"announce_on_social\":true}}",
+        "generated": "{\n  \"name\": \"queue_karaoke\",\n  \"arguments\": {\n    \"song_id\": \"1223\",\n    \"file_path\": \"E:/uploads/karaoke/midnight.wav\",\n    \"auto_announce\": true\n  }\n}",
+        "ref_name": "queue_karaoke_job",
+        "gen_name": "queue_karaoke",
+        "name_match": 0,
+        "json_valid": 1,
+        "json_schema_pass": 1,
+        "keyword_recall": 0.3333,
+        "elapsed_s": 62.26
+      },
+      {
+        "id": "tool-approve-1",
+        "prompt": "Approve pending action act_0042 with note looks good.",
+        "reference": "{\"name\":\"approve_action\",\"arguments\":{\"action_id\":\"act_0042\",\"reviewer_id\":\"admin\",\"note\":\"looks good\"}}",
+        "generated": "```json\n{\n  \"name\": \"approve_action\",\n  \"arguments\": {\n    \"action_id\": \"act_0042\",\n    \"note\": \"looks good\"\n  }\n}\n```",
+        "ref_name": "approve_action",
+        "gen_name": "approve_action",
+        "name_match": 1,
+        "json_valid": 1,
+        "json_schema_pass": 1,
+        "keyword_recall": 0.6667,
+        "elapsed_s": 47.28
+      }
+    ]
+  },
+  "adapter": {
+    "summary": {
+      "label": "adapter",
+      "n": 8,
+      "name_match_rate": 0.625,
+      "json_valid_rate": 1.0,
+      "json_schema_pass_rate": 1.0,
+      "avg_keyword_recall": 0.875
+    },
+    "details": [
+      {
+        "id": "tool-post-1",
+        "prompt": "Publish a post saying 'karaoke finals start now' with hashtags karaoke and live.",
+        "reference": "{\"name\":\"create_social_post\",\"arguments\":{\"content\":\"karaoke finals start now\",\"hashtags\":[\"karaoke\",\"live\"],\"user_id\":\"agent\",\"require_approval\":true}}",
+        "generated": "{\"name\": \"post_create\", \"arguments\": {\"content\": \"karaoke finals start now\", \"hashtags\": [\"karaoke\", \"live\"], \"user_id\": \"agent\", \"require_approval\": true}}",
+        "ref_name": "create_social_post",
+        "gen_name": "post_create",
+        "name_match": 0,
+        "json_valid": 1,
+        "json_schema_pass": 1,
+        "keyword_recall": 0.6667,
+        "elapsed_s": 47.24
+      },
+      {
+        "id": "tool-comment-1",
+        "prompt": "Comment on post 842 with text 'Great track quality'.",
+        "reference": "{\"name\":\"post_comment\",\"arguments\":{\"post_id\":\"842\",\"content\":\"Great track quality\",\"user_id\":\"agent\",\"require_approval\":true}}",
+        "generated": "{\"name\": \"post_comment\", \"arguments\": {\"post_id\": \"842\", \"content\": \"Great track quality\", \"user_id\": \"agent\", \"require_approval\": true}}",
+        "ref_name": "post_comment",
+        "gen_name": "post_comment",
+        "name_match": 1,
+        "json_valid": 1,
+        "json_schema_pass": 1,
+        "keyword_recall": 1.0,
+        "elapsed_s": 42.57
+      },
+      {
+        "id": "tool-dm-1",
+        "prompt": "Send user 19 a DM saying 'Thanks for joining the stream'.",
+        "reference": "{\"name\":\"send_direct_message\",\"arguments\":{\"recipient_id\":\"19\",\"message_text\":\"Thanks for joining the stream\",\"sender_id\":\"1\",\"require_approval\":true}}",
+        "generated": "{\"name\": \"send_direct_message\", \"arguments\": {\"recipient_id\": \"19\", \"message_text\": \"Thanks for joining the stream.\", \"sender_id\": \"28\", \"require_approval\": true}}",
+        "ref_name": "send_direct_message",
+        "gen_name": "send_direct_message",
+        "name_match": 1,
+        "json_valid": 1,
+        "json_schema_pass": 1,
+        "keyword_recall": 1.0,
+        "elapsed_s": 41.94
+      },
+      {
+        "id": "tool-notify-1",
+        "prompt": "Fetch unread notifications for user 27.",
+        "reference": "{\"name\":\"fetch_unread_notifications\",\"arguments\":{\"user_id\":\"27\",\"limit\":15}}",
+        "generated": "{\"name\": \"get_unread_notifications\", \"arguments\": {\"user_id\": \"27\", \"limit\": 15}}",
+        "ref_name": "fetch_unread_notifications",
+        "gen_name": "get_unread_notifications",
+        "name_match": 0,
+        "json_valid": 1,
+        "json_schema_pass": 1,
+        "keyword_recall": 0.6667,
+        "elapsed_s": 18.85
+      },
+      {
+        "id": "tool-partials-1",
+        "prompt": "Get engagement partials for post 555 with 1800 views.",
+        "reference": "{\"name\":\"get_post_partials\",\"arguments\":{\"post_id\":\"555\",\"views\":1800}}",
+        "generated": "{\"name\": \"fetch_post_partials\", \"arguments\": {\"post_id\": \"555\", \"views\": 1800}}",
+        "ref_name": "get_post_partials",
+        "gen_name": "fetch_post_partials",
+        "name_match": 0,
+        "json_valid": 1,
+        "json_schema_pass": 1,
+        "keyword_recall": 0.6667,
+        "elapsed_s": 36.36
+      },
+      {
+        "id": "tool-chat-1",
+        "prompt": "Retrieve the latest 20 chat messages from conversation conv_901 for user 77.",
+        "reference": "{\"name\":\"get_recent_chat\",\"arguments\":{\"conversation_id\":\"conv_901\",\"user_id\":\"77\",\"limit\":20}}",
+        "generated": "{\"name\": \"get_recent_chat\", \"arguments\": {\"conversation_id\": \"conv_901\", \"user_id\": \"77\", \"limit\": 20}}",
+        "ref_name": "get_recent_chat",
+        "gen_name": "get_recent_chat",
+        "name_match": 1,
+        "json_valid": 1,
+        "json_schema_pass": 1,
+        "keyword_recall": 1.0,
+        "elapsed_s": 47.39
+      },
+      {
+        "id": "tool-karaoke-1",
+        "prompt": "Queue karaoke generation for song_1223 from E:/uploads/karaoke/midnight.wav and auto-announce it.",
+        "reference": "{\"name\":\"queue_karaoke_job\",\"arguments\":{\"song_id\":\"song_1223\",\"audio_path\":\"E:/uploads/karaoke/midnight.wav\",\"audio_url\":\"https://cdn.wiseravenshare.com/karaoke/song_1223/input.wav\",\"channel\":\"default\",\"announce_on_social\":true}}",
+        "generated": "{\"name\": \"queue_karaoke_job\", \"arguments\": {\"song_id\": \"song_1223\", \"audio_path\": \"E:/uploads/karaoke/midnight.wav\", \"audio_url\": \"https://wiseravenshare.com/karaoke/song_1223/input.wav\", \"channel_id\": \"music\", \"announce\": true}}",
+        "ref_name": "queue_karaoke_job",
+        "gen_name": "queue_karaoke_job",
+        "name_match": 1,
+        "json_valid": 1,
+        "json_schema_pass": 1,
+        "keyword_recall": 1.0,
+        "elapsed_s": 77.33
+      },
+      {
+        "id": "tool-approve-1",
+        "prompt": "Approve pending action act_0042 with note looks good.",
+        "reference": "{\"name\":\"approve_action\",\"arguments\":{\"action_id\":\"act_0042\",\"reviewer_id\":\"admin\",\"note\":\"looks good\"}}",
+        "generated": "{\"name\": \"approve_action\", \"arguments\": {\"action_id\": \"act_0042\", \"reviewer_id\": \"admin\", \"note\": \"looks good\"}}",
+        "ref_name": "approve_action",
+        "gen_name": "approve_action",
+        "name_match": 1,
+        "json_valid": 1,
+        "json_schema_pass": 1,
+        "keyword_recall": 1.0,
+        "elapsed_s": 44.62
+      }
+    ]
+  },
+  "delta": {
+    "name_match_rate_delta": 0.5,
+    "json_valid_rate_delta": 0.0,
+    "json_schema_pass_rate_delta": 0.0,
+    "avg_keyword_recall_delta": 0.5417,
+    "verdict": "ADAPTER_WINS"
+  }
+}
