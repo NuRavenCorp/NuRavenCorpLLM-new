@@ -70,6 +70,58 @@ public class AgentToolRegistry : IAgentToolRegistry
                       max_questions = new { type = "integer", description = "Maximum questions to include (default 5)" }
                   },
                   required = Array.Empty<string>() }),
+
+        Tool("podcast.add_member",
+            "Adds a podcast member. Supports role writer_with_ai_help for AI-assisted scripting.",
+            new { type = "object",
+                  properties = new {
+                      session_id = new { type = "string", description = "Podcast session id (optional)." },
+                      display_name = new { type = "string", description = "Member display name." },
+                      role = new { type = "string", description = "host|guest|producer|writer|writer_with_ai_help" }
+                  },
+                  required = new[] { "display_name", "role" } }),
+
+        Tool("podcast.writer_ai_start",
+            "Starts AI-assisted writer workflow and returns pointed interview questions.",
+            new { type = "object",
+                  properties = new {
+                      session_id = new { type = "string", description = "Podcast session id (optional)." },
+                      member_id = new { type = "string", description = "Existing writer_with_ai_help member id (optional)." },
+                      writer_display_name = new { type = "string", description = "Writer name if member_id is not provided." },
+                      subject = new { type = "string", description = "Topic to write about." },
+                      objective = new { type = "string", description = "What this segment should accomplish (optional)." },
+                      audience = new { type = "string", description = "Intended listener segment (optional)." },
+                      tone = new { type = "string", description = "Preferred tone, e.g., conversational." },
+                      delivery_interval_minutes = new { type = "integer", description = "Host delivery cadence, 5-240." }
+                  },
+                  required = new[] { "subject" } }),
+
+        Tool("podcast.writer_ai_submit_answers",
+            "Submits writer answers and generates a draft script once enough answers are collected.",
+            new { type = "object",
+                  properties = new {
+                      flow_id = new { type = "string", description = "Writer AI flow id." },
+                      answers = new { type = "object", description = "Question-to-answer map." }
+                  },
+                  required = new[] { "flow_id", "answers" } }),
+
+        Tool("podcast.writer_ai_approve_script",
+            "Approves the writer-edited script and schedules host delivery at fixed intervals.",
+            new { type = "object",
+                  properties = new {
+                      flow_id = new { type = "string", description = "Writer AI flow id." },
+                      edited_script = new { type = "string", description = "Optional edited script text." }
+                  },
+                  required = new[] { "flow_id" } }),
+
+        Tool("podcast.writer_ai_dispatch_due",
+            "Dispatches approved scripts that are due for host delivery.",
+            new { type = "object",
+                  properties = new {
+                      flow_id = new { type = "string", description = "Optional single flow id filter." },
+                      max_items = new { type = "integer", description = "Maximum due scripts to dispatch (default 3)." }
+                  },
+                  required = Array.Empty<string>() }),
     ];
 
     private static LlmTool[] KaraokeTools() =>
@@ -142,6 +194,17 @@ public class AgentToolRegistry : IAgentToolRegistry
                       reason = new { type = "string", description = "Optional session stop reason." }
                   },
                   required = Array.Empty<string>() }),
+
+        Tool("karaoke.transcribe_and_play_instrumental",
+            "Transcribes lyrics for an uploaded/library track, then starts instrumental playback.",
+            new { type = "object",
+                  properties = new {
+                      track_id = new { type = "string", description = "Track GUID from karaoke library or uploaded files." },
+                      source = new { type = "string", description = "Optional source hint: library|upload." },
+                      language = new { type = "string", description = "Optional lyric language code, default en." },
+                      lyrics_offset_ms = new { type = "integer", description = "Optional subtitle offset in milliseconds." }
+                  },
+                  required = new[] { "track_id" } }),
     ];
 
     private static LlmTool[] GoLiveTools() =>

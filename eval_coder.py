@@ -278,12 +278,11 @@ def main() -> None:
         model = AutoModelForCausalLM.from_pretrained(
             model_load_path,
             torch_dtype=torch.float32 if not USE_GPU else torch.bfloat16,
-            device_map="auto" if USE_GPU else None,
+            device_map=None,
             low_cpu_mem_usage=True,
             trust_remote_code=True,
         )
-        if not USE_GPU:
-            model = model.to("cpu")
+        model = model.to(DEVICE)
     except Exception as exc:
         print(f"ERROR loading model: {exc}", flush=True)
         sys.exit(1)
@@ -349,7 +348,7 @@ def main() -> None:
         pass_count   += int(exec_ok)
         syntax_count += int(syntax_ok)
 
-        status = "✓ PASS" if exec_ok else ("⚠ SYN" if syntax_ok else "✗ FAIL")
+        status = "PASS" if exec_ok else ("SYN" if syntax_ok else "FAIL")
         print(f"[{i+1:3}/{len(problems)}] {task_id}  {status}  ({elapsed:.1f}s)", flush=True)
 
         results.append({

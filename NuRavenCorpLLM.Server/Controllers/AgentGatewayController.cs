@@ -20,6 +20,11 @@ public sealed class AgentGatewayController : ControllerBase
             ["podcasts/clip-highlight"] = new(MediaPlatform.Podcast, "clip_highlight"),
             ["podcasts/co-host-speak"] = new(MediaPlatform.Podcast, "send_co_host_message"),
             ["podcasts/audience-qa"] = new(MediaPlatform.Podcast, "summarize_audience_qa"),
+            ["podcasts/add-member"] = new(MediaPlatform.Podcast, "podcast.add_member"),
+            ["podcasts/writer-ai-start"] = new(MediaPlatform.Podcast, "podcast.writer_ai_start"),
+            ["podcasts/writer-ai-submit-answers"] = new(MediaPlatform.Podcast, "podcast.writer_ai_submit_answers"),
+            ["podcasts/writer-ai-approve-script"] = new(MediaPlatform.Podcast, "podcast.writer_ai_approve_script"),
+            ["podcasts/writer-ai-dispatch-due"] = new(MediaPlatform.Podcast, "podcast.writer_ai_dispatch_due"),
 
             ["karaoke/tempo"] = new(MediaPlatform.Karaoke, "karaoke.adjust_tempo"),
             ["karaoke/lyric-speed"] = new(MediaPlatform.Karaoke, "karaoke.adjust_lyric_scroll"),
@@ -29,6 +34,7 @@ public sealed class AgentGatewayController : ControllerBase
             ["karaoke/score"] = new(MediaPlatform.Karaoke, "karaoke.live_scoring"),
             ["karaoke/clear-queue"] = new(MediaPlatform.Karaoke, "karaoke.clear_queue"),
             ["karaoke/stop-session"] = new(MediaPlatform.Karaoke, "karaoke.stop_session"),
+            ["karaoke/transcribe-instrumental"] = new(MediaPlatform.Karaoke, "karaoke.transcribe_and_play_instrumental"),
 
             ["golive/overlay"] = new(MediaPlatform.GoLive, "trigger_overlay"),
             ["golive/camera"] = new(MediaPlatform.GoLive, "switch_camera"),

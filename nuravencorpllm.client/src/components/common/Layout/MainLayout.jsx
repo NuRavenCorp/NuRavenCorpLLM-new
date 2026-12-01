@@ -32,6 +32,10 @@ export const MainLayout = ({ children }) => {
             <span className="side-nav-icon">🎓</span>
             <span>Learning</span>
           </NavLink>
+          <NavLink to="/neurocentric" className={({ isActive }) => `side-nav-item${isActive ? ' active' : ''}`}>
+            <span className="side-nav-icon">🧠</span>
+            <span>Neurocentric</span>
+          </NavLink>
         </nav>
 
         <div style={{ marginTop: 'auto', paddingTop: 16, borderTop: '1px solid rgba(255,255,255,0.08)' }}>

@@ -26,6 +26,8 @@ public class ApplicationDbContext : DbContext
     public DbSet<KaraokeTrack> KaraokeTracks => Set<KaraokeTrack>();
     public DbSet<KaraokeSongFile> KaraokeSongFiles => Set<KaraokeSongFile>();
     public DbSet<LiveStreamSession> LiveStreamSessions => Set<LiveStreamSession>();
+    public DbSet<PodcastSessionMember> PodcastSessionMembers => Set<PodcastSessionMember>();
+    public DbSet<PodcastWriterAiScriptSession> PodcastWriterAiScriptSessions => Set<PodcastWriterAiScriptSession>();
     public DbSet<AgentChatMessage> AgentChatMessages => Set<AgentChatMessage>();
     public DbSet<AgentSessionSummary> AgentSessionSummaries => Set<AgentSessionSummary>();
     public DbSet<AgentUserMemory> AgentUserMemories => Set<AgentUserMemory>();
@@ -104,6 +106,18 @@ public class ApplicationDbContext : DbContext
         {
             entity.ToTable("live_stream_sessions");
             entity.HasIndex(x => new { x.OwnerUserId, x.IsLive, x.UpdatedAt });
+        });
+        modelBuilder.Entity<PodcastSessionMember>(entity =>
+        {
+            entity.ToTable("podcast_session_members");
+            entity.HasIndex(x => new { x.OwnerUserId, x.SessionRef, x.Role, x.CreatedAt });
+            entity.HasIndex(x => new { x.OwnerUserId, x.SessionRef, x.DisplayName }).IsUnique();
+        });
+        modelBuilder.Entity<PodcastWriterAiScriptSession>(entity =>
+        {
+            entity.ToTable("podcast_writer_ai_script_sessions");
+            entity.HasIndex(x => new { x.OwnerUserId, x.SessionRef, x.Status, x.CreatedAt });
+            entity.HasIndex(x => new { x.OwnerUserId, x.NextDeliveryAt });
         });
         modelBuilder.Entity<AgentChatMessage>(entity =>
         {

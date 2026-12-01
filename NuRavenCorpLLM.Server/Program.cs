@@ -1,8 +1,11 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.ResponseCompression;
+using Microsoft.Extensions.AI;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
+using OllamaSharp;
+using Pgvector.EntityFrameworkCore;
 using NuRavenCorpLLM.Application.Algtorithms;
 using NuRavenCorpLLM.Application.Services.Ai;
 using NuRavenCorpLLM.Application.Services.Ai.Repositories;
@@ -20,6 +23,7 @@ using NuRavenCorpLLM.Infrastructure.Security;
 using NuRavenCorpLLM.Infrastructure.Vector;
 using NuRavenCorpLLM.Services;
 using NuRavenCorpLLM.Server.Data.Repositories.Assistant;
+using NeurocentricAI.Api.Observability;
 using System.Security.Claims;
 using System.Text;
 using System.Net;
@@ -56,7 +60,9 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                     || path.StartsWithSegments("/hubs/media-agent")
                     || path.StartsWithSegments("/hubs/notifications")
                     || path.StartsWithSegments("/hubs/media")
-                    || path.StartsWithSegments("/hubs/ai-control"))
+                    || path.StartsWithSegments("/hubs/ai-control")
+                    || path.StartsWithSegments("/hubs/chat")
+                    || path.StartsWithSegments("/hubs/ingestion"))
                 {
                     // SignalR JS client sends the token as a query param for
                     // WebSocket transport and as a Bearer header for HTTP transports.
@@ -81,6 +87,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 
 builder.Services.AddControllers();
 builder.Services.AddSignalR();
+builder.Services.AddHttpContextAccessor();
 builder.Services.AddMemoryCache();
 builder.Services.AddCors(options =>
 {
@@ -124,8 +131,8 @@ builder.Services.AddScoped<IAssistantPersonaService, AssistantPersonaService>();
 builder.Services.AddScoped<PromptBuilder>();
 builder.Services.Configure<FolderKnowledgeOptions>(builder.Configuration.GetSection("FolderKnowledge"));
 builder.Services.Configure<OpenAiOptions>(builder.Configuration.GetSection("OpenAI"));
-builder.Services.Configure<ImageGenerationOptions>(builder.Configuration.GetSection("AI:ImageGeneration"));
-builder.Services.PostConfigure<ImageGenerationOptions>(opts =>
+builder.Services.Configure<NuRavenCorpLLM.Services.ImageGenerationOptions>(builder.Configuration.GetSection("AI:ImageGeneration"));
+builder.Services.PostConfigure<NuRavenCorpLLM.Services.ImageGenerationOptions>(opts =>
 {
     var explicitProvider = builder.Configuration["AI:ImageGenerationProvider"];
     if (!string.IsNullOrWhiteSpace(explicitProvider))
@@ -264,6 +271,43 @@ builder.Services.AddDbContext<ApplicationDbContext>(options =>
     options.UseNpgsql(NormalizeCs(raw));
 });
 
+builder.Services.AddDbContext<NeurocentricAI.Api.Data.AppDbContext>(options =>
+{
+    static string? NonEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+    static string NormalizeCs(string s)
+    {
+        s = s.Trim('\'', '"').Trim();
+        if (!s.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase) &&
+            !s.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase))
+            return s;
+        var uri = new Uri(s);
+        var parts = uri.UserInfo.Split(':', 2);
+        var user = Uri.UnescapeDataString(parts[0]);
+        var pass = parts.Length > 1 ? Uri.UnescapeDataString(parts[1]) : "";
+        var db = uri.AbsolutePath.TrimStart('/');
+        var ssl = "Require";
+        foreach (var kv in uri.Query.TrimStart('?').Split('&'))
+        {
+            var p2 = kv.Split('=', 2);
+            if (p2.Length == 2 && p2[0].Equals("sslmode", StringComparison.OrdinalIgnoreCase))
+                ssl = p2[1] == "disable" ? "Disable" : "Require";
+        }
+        return $"Host={uri.Host};Port={uri.Port};Database={db};Username={user};Password={pass};SSL Mode={ssl};Trust Server Certificate=true;";
+    }
+
+    var raw =
+        NonEmpty(builder.Configuration.GetConnectionString("Postgres"))
+        ?? NonEmpty(builder.Configuration.GetConnectionString("DatabaseConnection"))
+        ?? NonEmpty(builder.Configuration.GetConnectionString("DefaultConnection"))
+        ?? NonEmpty(builder.Configuration["ConnectionStrings:Postgres"])
+        ?? NonEmpty(builder.Configuration["ConnectionStrings:DatabaseConnection"])
+        ?? NonEmpty(builder.Configuration["ConnectionStrings:DefaultConnection"])
+        ?? NonEmpty(Environment.GetEnvironmentVariable("DATABASE_URL"))
+        ?? "Host=localhost;Port=5432;Database=NuRavenCorpLLM;Username=postgres;Password=postgres";
+
+    options.UseNpgsql(NormalizeCs(raw), np => np.UseVector());
+});
+
 builder.Services.AddSingleton<IDataQueryRepository, InMemoryDataQueryRepository>();
 builder.Services.AddSingleton<IDataSourceRegistryRepository, InMemoryDataSourceRegistryRepository>();
 builder.Services.AddSingleton<IDataQueryTemplateRepository, InMemoryDataQueryTemplateRepository>();
@@ -307,6 +351,44 @@ builder.Services.AddScoped<IDataSourceAdapter, UsersDataSource>();builder.Servic
 builder.Services.AddScoped<IFeedbackLearningService, FeedbackLearningService>();
 builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseRaven.WiseRavenTools>();
 
+builder.Services.AddSingleton<NeurocentricAI.Api.Routing.MlModelRouter>();
+builder.Services.AddSingleton<NeurocentricAI.Api.Routing.IModelRouter>(sp =>
+    sp.GetRequiredService<NeurocentricAI.Api.Routing.MlModelRouter>());
+builder.Services.AddSingleton<IChatClient>(sp =>
+{
+    var configuration = sp.GetRequiredService<IConfiguration>();
+    var loggerFactory = sp.GetRequiredService<ILoggerFactory>();
+    var router = sp.GetRequiredService<NeurocentricAI.Api.Routing.IModelRouter>();
+
+    var ollamaUrl = configuration["Ollama:Url"] ?? "http://localhost:11434";
+    var generalModel = configuration["Ollama:GeneralModel"] ?? configuration["Ollama:Model"] ?? "qwen2.5:7b-instruct";
+    var codeModel = configuration["Ollama:CodeModel"] ?? "qwen2.5-coder:7b";
+
+    var general = ((IChatClient)new OllamaApiClient(new Uri(ollamaUrl), generalModel))
+        .AsBuilder()
+        .UseLogging(loggerFactory)
+        .Build();
+
+    var code = ((IChatClient)new OllamaApiClient(new Uri(ollamaUrl), codeModel))
+        .AsBuilder()
+        .UseLogging(loggerFactory)
+        .Build();
+
+    return new NeurocentricAI.Api.Routing.RoutingChatClient(router, general, code);
+});
+
+builder.Services.AddSingleton<NeurocentricAI.Api.Ingestion.IngestionQueue>();
+builder.Services.AddSingleton<NeurocentricAI.Api.Ingestion.IDocumentParser, NeurocentricAI.Api.Ingestion.PlainTextParser>();
+builder.Services.AddSingleton<NeurocentricAI.Api.Ingestion.IDocumentParser, NeurocentricAI.Api.Ingestion.PdfParser>();
+builder.Services.AddScoped<NeurocentricAI.Api.Ingestion.IChunker, NeurocentricAI.Api.Ingestion.TokenChunker>();
+builder.Services.AddHttpClient<NeurocentricAI.Api.Ingestion.IEmbedder, NeurocentricAI.Api.Ingestion.OllamaEmbedder>();
+builder.Services.AddHttpClient<NeurocentricAI.Api.Retrieval.IReranker, NeurocentricAI.Api.Retrieval.LlmReranker>();
+builder.Services.AddScoped<NeurocentricAI.Api.Retrieval.IRetriever, NeurocentricAI.Api.Retrieval.HybridRetriever>();
+builder.Services.AddScoped<NeurocentricAI.Api.Retrieval.AgenticRetriever>();
+builder.Services.AddSingleton<NeurocentricAI.Api.Conversations.TitleGenerator>();
+builder.Services.AddHostedService<NeurocentricAI.Api.Routing.CentroidRefresher>();
+builder.Services.AddHostedService<NeurocentricAI.Api.Ingestion.IngestionWorker>();
+
 // Media agent services
 builder.Services.AddSingleton<NuRavenCorpLLM.Application.Services.MediaAgent.IAgentToolRegistry,
     NuRavenCorpLLM.Application.Services.MediaAgent.AgentToolRegistry>();
@@ -338,6 +420,7 @@ builder.Services.AddSingleton<IMemoryWorkQueue, MemoryWorkQueue>();
 builder.Services.AddSingleton<ToolApprovalService>();
 builder.Services.AddScoped<MemoryContextBuilder>();
 builder.Services.AddHostedService<MemoryExtractionWorker>();
+builder.Services.AddTelemetry(builder.Configuration);
 
 var app = builder.Build();
 
@@ -353,6 +436,9 @@ using (var scope = app.Services.CreateScope())
     db.Database.EnsureCreated();
     EnsureAssistantSchema(db);
     EnsureAgentMemorySchema(db);
+
+    var nc = scope.ServiceProvider.GetRequiredService<NeurocentricAI.Api.Data.AppDbContext>();
+    EnsureNeurocentricSchema(nc);
 }
 
 app.UseDefaultFiles();
@@ -434,6 +520,13 @@ app.MapHub<NuRavenCorpLLM.Hubs.MediaAgentHub>("/hubs/media-agent");
 app.MapHub<NuRavenCorpLLM.Hubs.NotificationHub>("/hubs/notifications");
 app.MapHub<NuRavenCorpLLM.Hubs.MediaHub>("/hubs/media");
 app.MapHub<NuRavenCorpLLM.Hubs.AiControlHub>("/hubs/ai-control");
+app.MapHub<NeurocentricAI.Api.Chat.ChatHub>("/hubs/chat");
+app.MapHub<NeurocentricAI.Api.Ingestion.IngestionHub>("/hubs/ingestion");
+NeurocentricAI.Api.Ingestion.IngestionEndpoints.MapIngestionEndpoints(app);
+NeurocentricAI.Api.Conversations.ConversationEndpoints.MapConversationEndpoints(app);
+NeurocentricAI.Api.KnowledgeBases.KnowledgeBaseEndpoints.MapKnowledgeBaseEndpoints(app);
+NeurocentricAI.Api.Chunks.ChunkEndpoints.MapChunkEndpoints(app);
+NeurocentricAI.Api.Feedback.RoutingFeedbackEndpoints.MapRoutingFeedbackEndpoints(app);
 
 app.MapFallbackToFile("/index.html");
 
@@ -736,6 +829,43 @@ CREATE TABLE IF NOT EXISTS live_stream_sessions (
     "DeletedAt"   timestamp with time zone NULL
 );
 
+CREATE TABLE IF NOT EXISTS podcast_session_members (
+    "Id"          uuid PRIMARY KEY,
+    "OwnerUserId" uuid NOT NULL,
+    "SessionRef"  character varying(120) NOT NULL DEFAULT 'default',
+    "DisplayName" character varying(140) NOT NULL DEFAULT '',
+    "Role"        integer NOT NULL DEFAULT 1,
+    "CreatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"   timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"   boolean NOT NULL DEFAULT false,
+    "DeletedAt"   timestamp with time zone NULL
+);
+
+CREATE TABLE IF NOT EXISTS podcast_writer_ai_script_sessions (
+    "Id"                      uuid PRIMARY KEY,
+    "OwnerUserId"             uuid NOT NULL,
+    "SessionRef"              character varying(120) NOT NULL DEFAULT 'default',
+    "MemberId"                uuid NULL,
+    "WriterDisplayName"       character varying(140) NOT NULL DEFAULT '',
+    "Subject"                 character varying(280) NOT NULL DEFAULT '',
+    "Audience"                character varying(140) NULL,
+    "Objective"               character varying(140) NULL,
+    "Tone"                    character varying(80) NOT NULL DEFAULT 'conversational',
+    "DeliveryIntervalMinutes" integer NOT NULL DEFAULT 15,
+    "Status"                  integer NOT NULL DEFAULT 0,
+    "QuestionsJson"           character varying(8000) NOT NULL DEFAULT '[]',
+    "AnswersJson"             character varying(12000) NOT NULL DEFAULT '{}',
+    "DraftScript"             text NULL,
+    "ApprovedScript"          text NULL,
+    "LastDeliveredAt"         timestamp with time zone NULL,
+    "NextDeliveryAt"          timestamp with time zone NULL,
+    "DeliveryCount"           integer NOT NULL DEFAULT 0,
+    "CreatedAt"               timestamp with time zone NOT NULL DEFAULT NOW(),
+    "UpdatedAt"               timestamp with time zone NOT NULL DEFAULT NOW(),
+    "IsDeleted"               boolean NOT NULL DEFAULT false,
+    "DeletedAt"               timestamp with time zone NULL
+);
+
 CREATE INDEX IF NOT EXISTS "IX_karaoke_tracks_title" ON karaoke_tracks ("Title");
 CREATE INDEX IF NOT EXISTS "IX_karaoke_tracks_artist" ON karaoke_tracks ("Artist");
 CREATE INDEX IF NOT EXISTS "IX_karaoke_song_files_owner_public_created"
@@ -744,6 +874,14 @@ CREATE INDEX IF NOT EXISTS "IX_karaoke_song_files_title"
     ON karaoke_song_files ("Title");
 CREATE INDEX IF NOT EXISTS "IX_live_stream_sessions_owner_live_updated"
     ON live_stream_sessions ("OwnerUserId", "IsLive", "UpdatedAt" DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS "IX_podcast_session_members_owner_session_display"
+    ON podcast_session_members ("OwnerUserId", "SessionRef", "DisplayName");
+CREATE INDEX IF NOT EXISTS "IX_podcast_session_members_owner_session_role_created"
+    ON podcast_session_members ("OwnerUserId", "SessionRef", "Role", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_podcast_writer_ai_owner_session_status_created"
+    ON podcast_writer_ai_script_sessions ("OwnerUserId", "SessionRef", "Status", "CreatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "IX_podcast_writer_ai_owner_next_delivery"
+    ON podcast_writer_ai_script_sessions ("OwnerUserId", "NextDeliveryAt");
 """;
 
     db.Database.ExecuteSqlRaw(sql);
@@ -803,8 +941,8 @@ CREATE INDEX IF NOT EXISTS "IX_live_stream_sessions_owner_live_updated"
     // Platform-specific extension registrations so each platform is independently addressable
     var platformExtensions = new[]
     {
-        ("wiseravenshare-podcast", "Wiseravenshare Podcast", "/agent/podcast/execute",  "/agent/podcast/schemas",  """{"platform":"podcast","capabilities":["chapter_markers","research_notes","clip_highlights","co_host","audience_qa"]}"""),
-        ("wiseravenshare-karaoke", "Wiseravenshare Karaoke", "/agent/karaoke/execute",  "/agent/karaoke/schemas",  """{"platform":"karaoke","capabilities":["tempo","lyric_speed","queue","vocal_key","audio_effects","scoring"]}"""),
+        ("wiseravenshare-podcast", "Wiseravenshare Podcast", "/agent/podcast/execute",  "/agent/podcast/schemas",  """{"platform":"podcast","capabilities":["chapter_markers","research_notes","clip_highlights","co_host","audience_qa","member_roles","writer_ai_help"]}"""),
+        ("wiseravenshare-karaoke", "Wiseravenshare Karaoke", "/agent/karaoke/execute",  "/agent/karaoke/schemas",  """{"platform":"karaoke","capabilities":["tempo","lyric_speed","queue","vocal_key","audio_effects","scoring","transcribe_and_play_instrumental"]}"""),
         ("wiseravenshare-golive",  "Wiseravenshare Go Live", "/agent/golive/execute",   "/agent/golive/schemas",   """{"platform":"golive","capabilities":["overlays","camera","mute","blur","chat_moderation","audience_summary"]}"""),
         ("wiseravenstream-golive", "Wiseravenstream Go Live", "/agent/router/execute",   "/agent/router/schemas",   """{"platform":"golive","capabilities":["overlay","camera","mute","containers","publish","move_content"]}"""),
     };
@@ -940,5 +1078,120 @@ static void EnsureAgentMemorySchema(ApplicationDbContext db)
         ON agent_knowledge_chunks USING hnsw ("Embedding" vector_cosine_ops);
     """;
 
+    db.Database.ExecuteSqlRaw(sql);
+}
+
+static void EnsureNeurocentricSchema(NeurocentricAI.Api.Data.AppDbContext db)
+{
+    const string sql = """
+CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE TABLE IF NOT EXISTS nc_knowledge_bases (
+    "Id" uuid PRIMARY KEY,
+    "UserId" uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+    "Name" character varying(200) NOT NULL DEFAULT '',
+    "CreatedUtc" timestamp with time zone NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE nc_knowledge_bases
+    ADD COLUMN IF NOT EXISTS "UserId" uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
+
+CREATE TABLE IF NOT EXISTS nc_conversations (
+    "Id" uuid PRIMARY KEY,
+    "UserId" uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+    "KnowledgeBaseId" uuid NULL,
+    "Title" character varying(200) NOT NULL DEFAULT '',
+    "CreatedUtc" timestamp with time zone NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE nc_conversations
+    ADD COLUMN IF NOT EXISTS "KnowledgeBaseId" uuid NULL;
+ALTER TABLE nc_conversations
+    ADD COLUMN IF NOT EXISTS "UserId" uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000';
+
+CREATE TABLE IF NOT EXISTS nc_messages (
+    "Id" uuid PRIMARY KEY,
+    "ConversationId" uuid NOT NULL,
+    "Role" character varying(16) NOT NULL DEFAULT '',
+    "Text" text NOT NULL DEFAULT '',
+    "CitationsJson" text NULL,
+    "CreatedUtc" timestamp with time zone NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE nc_messages
+    ADD COLUMN IF NOT EXISTS "CitationsJson" text NULL;
+
+CREATE TABLE IF NOT EXISTS nc_documents (
+    "Id" uuid PRIMARY KEY,
+    "KnowledgeBaseId" uuid NULL,
+    "FileName" character varying(260) NOT NULL DEFAULT '',
+    "ContentType" character varying(200) NULL,
+    "StoragePath" character varying(1200) NOT NULL DEFAULT '',
+    "Status" character varying(32) NOT NULL DEFAULT 'pending',
+    "Error" text NULL,
+    "CreatedUtc" timestamp with time zone NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS nc_chunks (
+    "Id" uuid PRIMARY KEY,
+    "DocumentId" uuid NOT NULL,
+    "KnowledgeBaseId" uuid NULL,
+    "Text" text NOT NULL DEFAULT '',
+    "Embedding" vector(768) NOT NULL
+);
+
+ALTER TABLE nc_documents
+    ADD COLUMN IF NOT EXISTS "KnowledgeBaseId" uuid NULL;
+ALTER TABLE nc_chunks
+    ADD COLUMN IF NOT EXISTS "KnowledgeBaseId" uuid NULL;
+
+UPDATE nc_documents
+SET "KnowledgeBaseId" = '00000000-0000-0000-0000-000000000001'
+WHERE "KnowledgeBaseId" IS NULL;
+
+UPDATE nc_chunks c
+SET "KnowledgeBaseId" = COALESCE(d."KnowledgeBaseId", '00000000-0000-0000-0000-000000000001')
+FROM nc_documents d
+WHERE c."DocumentId" = d."Id"
+  AND c."KnowledgeBaseId" IS NULL;
+
+ALTER TABLE nc_documents
+    ALTER COLUMN "KnowledgeBaseId" SET NOT NULL;
+ALTER TABLE nc_chunks
+    ALTER COLUMN "KnowledgeBaseId" SET NOT NULL;
+
+ALTER TABLE nc_chunks
+    ADD COLUMN IF NOT EXISTS "SearchVector" tsvector
+    GENERATED ALWAYS AS (to_tsvector('english', COALESCE("Text", ''))) STORED;
+
+CREATE TABLE IF NOT EXISTS nc_routing_feedback (
+    "Id" uuid PRIMARY KEY,
+    "QueryText" text NOT NULL DEFAULT '',
+    "ChosenTarget" character varying(64) NOT NULL DEFAULT '',
+    "Accepted" boolean NOT NULL DEFAULT FALSE,
+    "CreatedUtc" timestamp with time zone NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS "IX_nc_messages_conversation_created"
+    ON nc_messages ("ConversationId", "CreatedUtc");
+CREATE INDEX IF NOT EXISTS "IX_nc_chunks_document"
+    ON nc_chunks ("DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_nc_conversations_kb"
+    ON nc_conversations ("KnowledgeBaseId");
+CREATE INDEX IF NOT EXISTS "IX_nc_conversations_user"
+    ON nc_conversations ("UserId");
+CREATE INDEX IF NOT EXISTS "IX_nc_documents_kb"
+    ON nc_documents ("KnowledgeBaseId");
+CREATE INDEX IF NOT EXISTS "IX_nc_chunks_kb"
+    ON nc_chunks ("KnowledgeBaseId");
+CREATE INDEX IF NOT EXISTS "IX_nc_knowledge_bases_user"
+    ON nc_knowledge_bases ("UserId");
+CREATE INDEX IF NOT EXISTS "ix_nc_chunks_search"
+    ON nc_chunks USING GIN ("SearchVector");
+CREATE INDEX IF NOT EXISTS "IX_nc_routing_feedback_created"
+    ON nc_routing_feedback ("CreatedUtc");
+CREATE INDEX IF NOT EXISTS "IX_nc_routing_feedback_target_accepted"
+    ON nc_routing_feedback ("ChosenTarget", "Accepted");
+""";
     db.Database.ExecuteSqlRaw(sql);
 }

@@ -97,6 +97,11 @@ public class AgentToolExecutor : IAgentToolExecutor
             "clip_highlight"        => PostToExtensionAsync("podcasts/clip-highlight", sessionId, extensionKey, call.Arguments, ct),
             "send_co_host_message"  => PostToExtensionAsync("podcasts/co-host-speak", sessionId, extensionKey, call.Arguments, ct),
             "summarize_audience_qa" => PostToExtensionAsync("podcasts/audience-qa", sessionId, extensionKey, call.Arguments, ct),
+            "podcast.add_member" => PostToExtensionAsync("podcasts/add-member", sessionId, extensionKey, call.Arguments, ct),
+            "podcast.writer_ai_start" => PostToExtensionAsync("podcasts/writer-ai-start", sessionId, extensionKey, call.Arguments, ct),
+            "podcast.writer_ai_submit_answers" => PostToExtensionAsync("podcasts/writer-ai-submit-answers", sessionId, extensionKey, call.Arguments, ct),
+            "podcast.writer_ai_approve_script" => PostToExtensionAsync("podcasts/writer-ai-approve-script", sessionId, extensionKey, call.Arguments, ct),
+            "podcast.writer_ai_dispatch_due" => PostToExtensionAsync("podcasts/writer-ai-dispatch-due", sessionId, extensionKey, call.Arguments, ct),
             _ => Task.FromResult(UnknownTool(call.Name))
         };
 
@@ -115,6 +120,7 @@ public class AgentToolExecutor : IAgentToolExecutor
             "karaoke.live_scoring"       => PostToExtensionAsync("karaoke/score", sessionId, extensionKey, call.Arguments, ct),
             "karaoke.clear_queue"        => PostToExtensionAsync("karaoke/clear-queue", sessionId, extensionKey, call.Arguments, ct),
             "karaoke.stop_session"       => PostToExtensionAsync("karaoke/stop-session", sessionId, extensionKey, call.Arguments, ct),
+            "karaoke.transcribe_and_play_instrumental" => PostToExtensionAsync("karaoke/transcribe-instrumental", sessionId, extensionKey, call.Arguments, ct),
 
             // Backward-compatible legacy aliases
             "adjust_backing_track_tempo" => PostToExtensionAsync("karaoke/tempo", sessionId, extensionKey, call.Arguments, ct),
