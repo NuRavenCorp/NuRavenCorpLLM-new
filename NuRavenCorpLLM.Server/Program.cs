@@ -406,6 +406,8 @@ builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.Moderation.IC
 builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.Contracts.INeurocentricPipelineService,
     NuRavenCorpLLM.Application.Services.Contracts.NeurocentricPipelineService>();
 builder.Services.AddSingleton<NuRavenCorpLLM.Controllers.SpacesMediaRetentionService>();
+builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.PasswordAgent.IPasswordEncryptionAgent,
+    NuRavenCorpLLM.Application.Services.PasswordAgent.PasswordEncryptionAgentService>();
 builder.Services.AddScoped<NuRavenCorpLLM.Controllers.MediaPipelineService>();
 builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseravenshareControl.IWiseravenshareInputLayer,
     NuRavenCorpLLM.Application.Services.WiseravenshareControl.WiseravenshareInputLayer>();
