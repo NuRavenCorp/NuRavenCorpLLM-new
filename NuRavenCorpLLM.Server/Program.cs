@@ -408,6 +408,8 @@ builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.Contracts.INe
 builder.Services.AddSingleton<NuRavenCorpLLM.Controllers.SpacesMediaRetentionService>();
 builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.PasswordAgent.IPasswordEncryptionAgent,
     NuRavenCorpLLM.Application.Services.PasswordAgent.PasswordEncryptionAgentService>();
+builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.CrossSiteHub.ICrossSiteHubService,
+    NuRavenCorpLLM.Application.Services.CrossSiteHub.CrossSiteHubService>();
 builder.Services.AddScoped<NuRavenCorpLLM.Controllers.MediaPipelineService>();
 builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseravenshareControl.IWiseravenshareInputLayer,
     NuRavenCorpLLM.Application.Services.WiseravenshareControl.WiseravenshareInputLayer>();
@@ -1233,6 +1235,16 @@ CREATE INDEX IF NOT EXISTS "IX_nc_query_logs_user_created"
     ON nc_query_logs ("UserId", "CreatedUtc");
 CREATE INDEX IF NOT EXISTS "IX_nc_query_logs_conversation"
     ON nc_query_logs ("ConversationId");
+
+CREATE TABLE IF NOT EXISTS cross_site_journal_log (
+    id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+    source_site character varying(80) NOT NULL,
+    event_type character varying(120) NOT NULL,
+    payload_json text NOT NULL DEFAULT '{}',
+    created_at timestamp with time zone NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS "IX_cross_site_journal_site_type"
+    ON cross_site_journal_log (source_site, event_type, created_at DESC);
 """;
     db.Database.ExecuteSqlRaw(sql);
 }
