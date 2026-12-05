@@ -11,6 +11,7 @@ __pycache__/
 *.py[cod]
 *.pyo
 .env
+.env.crosssite
 .venv/
 venv/
 *.egg-info/

@@ -1,0 +1,287 @@
+# =============================================================================
+# docker-compose.crosssite.yml
+#
+# Full cross-site stack. Run with:
+#   docker compose -f docker-compose.crosssite.yml up -d
+#
+# What this does:
+#   1. Runs a local Postgres (pgvector) + Redis for NuRavenCorpLLM.
+#   2. Builds and runs the NuRavenCorpLLM backend (the central hub).
+#   3. Builds and runs the React frontend behind nginx.
+#   4. Runs a Cloudflare Tunnel container that exposes the hub to the internet,
+#      so wiseravenshare.com, wiseravenstream.com, voterallianceus.com, and
+#      wiserraven.org can all POST to /api/hub/events on the same origin.
+#   5. Runs pgAdmin for local DB inspection.
+#
+# Required env vars (copy .env.crosssite.example to .env.crosssite and fill):
+#   CLOUDFLARE_TUNNEL_TOKEN   — from: cloudflared tunnel token --name nuravencorpllm-tunnel
+#   DB_PASSWORD               — Postgres password
+#   ADMIN_EMAIL               — bootstrap admin email
+#   ADMIN_PASSWORD            — bootstrap admin password
+#   OPENAI_API_KEY            — optional (blank = Ollama only)
+#   JWT_KEY                   — ≥32-char secret
+#   CLOUDFLARE_ACCOUNT_ID     — Cloudflare account ID
+#   CLOUDFLARE_API_TOKEN      — Cloudflare API token (D1 access)
+#   WISERAVENSHARE_API_KEY    — cross-app key WiseRavenShare uses to call hub
+#   WISERAVENSTREAM_API_KEY   — cross-app key WiseRavenStream uses to call hub
+#   VOTERALLIANCEUS_API_KEY   — cross-app key VoterAlliance uses to call hub
+#   WISERRAVEN_API_KEY        — cross-app key WiseRaven uses to call hub
+# =============================================================================
+
+services:
+
+  # ── Data layer ──────────────────────────────────────────────────────────────
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: nr-postgres
+    environment:
+      POSTGRES_DB: nuraven-app
+      POSTGRES_USER: nuraven_app
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-nuraven-dev-password}
+    ports:
+      - "55432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nuraven_app -d nuraven-app"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - nrhub
+
+  redis:
+    image: redis:7-alpine
+    container_name: nr-redis
+    ports:
+      - "56379:6379"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - nrhub
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: nr-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${ADMIN_EMAIL:-admin@wiseravenshare.com}
+      PGADMIN_DEFAULT_PASSWORD: ${ADMIN_PASSWORD:-admin}
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+    ports:
+      - "5050:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - nrhub
+
+  # ── AI layer ─────────────────────────────────────────────────────────────────
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: nr-ollama
+    ports:
+      - "11435:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      OLLAMA_ORIGINS: "*"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list > /dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+    # Uncomment for GPU passthrough (requires nvidia-container-toolkit):
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+    networks:
+      - nrhub
+
+  ollama-init:
+    image: ollama/ollama:latest
+    container_name: nr-ollama-init
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command: >
+      ollama pull llama3.2 &&
+      ollama pull nomic-embed-text
+    restart: "no"
+    networks:
+      - nrhub
+
+  # ── Application layer ────────────────────────────────────────────────────────
+
+  backend:
+    build:
+      context: .
+      dockerfile: NuRavenCorpLLM.Server/Dockerfile
+    container_name: nr-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ASPNETCORE_ENVIRONMENT: Production
+
+      # Database
+      DATABASE_URL: "Host=postgres;Port=5432;Database=nuraven-app;Username=nuraven_app;Password=${DB_PASSWORD:-nuraven-dev-password};Ssl Mode=Disable"
+      ConnectionStrings__DatabaseConnection: "Host=postgres;Port=5432;Database=nuraven-app;Username=nuraven_app;Password=${DB_PASSWORD:-nuraven-dev-password};Ssl Mode=Disable"
+      ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=nuraven-app;Username=nuraven_app;Password=${DB_PASSWORD:-nuraven-dev-password};Ssl Mode=Disable"
+
+      # Auth
+      Authentication__Jwt__Key: ${JWT_KEY:-change-me-in-production-32chars}
+      Authentication__Jwt__Issuer: NuRavenCorpLLM
+      Authentication__Jwt__Audience: NuRavenCorpLLM.Client
+      Authentication__Jwt__ExpiresMinutes: "1440"
+      BootstrapLogin__AdminEmail: ${ADMIN_EMAIL:-admin@wiseravenshare.com}
+      BootstrapLogin__AdminPassword: ${ADMIN_PASSWORD:-1@Chinchin234}
+
+      # AI — Ollama local
+      AI__UseOllama: "true"
+      AI__OllamaBaseUrl: http://ollama:11434/v1/
+      AI__OllamaModel: llama3.2
+      AI__OllamaEmbeddingModel: nomic-embed-text
+      AI__OllamaApiKey: ollama
+
+      # AI — OpenAI fallback (optional)
+      OpenAI__ApiKey: ${OPENAI_API_KEY:-}
+      OpenAI__ChatModel: gpt-4o-mini
+      OpenAI__EmbeddingModel: text-embedding-3-small
+
+      # Redis
+      Redis__Configuration: redis:6379
+
+      # Cross-app API key (NuRavenCorpLLM's own key used when it calls other sites)
+      CrossApp__ApiKey: ${NURAVENCORPLLM_CROSS_APP_KEY:-}
+
+      # Cross-site site keys (hashes stored in D1 on first run; plain keys in env here for init only)
+      CrossSite__WiseRavenShare__ApiKey: ${WISERAVENSHARE_API_KEY:-}
+      CrossSite__WiseRavenStream__ApiKey: ${WISERAVENSTREAM_API_KEY:-}
+      CrossSite__VoterAllianceUs__ApiKey: ${VOTERALLIANCEUS_API_KEY:-}
+      CrossSite__WiseRaven__ApiKey: ${WISERRAVEN_API_KEY:-}
+
+      # WiseRavenShare + WiseRavenStream contracts
+      ShareStreamContract__WiseRavenShareBaseUrl: https://wiseravenshare.com
+      ShareStreamContract__WiseRavenStreamBaseUrl: https://wiseravenstream.com
+      ShareStreamContract__WiseRavenStreamServiceKey: ${WISERAVENSTREAM_SERVICE_KEY:-}
+      ShareStreamContract__WiseRavenStreamServiceSecret: ${WISERAVENSTREAM_SERVICE_SECRET:-}
+
+      # Cloudflare
+      Cloudflare__AccountId: ${CLOUDFLARE_ACCOUNT_ID:-}
+      Cloudflare__ApiToken: ${CLOUDFLARE_API_TOKEN:-}
+      Cloudflare__D1__NuRavenCorpLLMDbId: 4d3f2a66-72e9-4fad-abff-4d0813e8ac75
+      Cloudflare__Hyperdrive__PostgresId: ${CLOUDFLARE_HYPERDRIVE_POSTGRES_ID:-}
+
+      # R2 Object Storage (bucket wrs0101)
+      Spaces__BucketName: wrs0101
+      Spaces__CdnBaseUrl: ${CLOUDFLARE_R2_CDN_BASE_URL:-}
+      Spaces__ServiceUrl: ${CLOUDFLARE_R2_S3_ENDPOINT:-}
+      Spaces__AccessKey: ${CLOUDFLARE_R2_ACCESS_KEY:-}
+      Spaces__SecretKey: ${CLOUDFLARE_R2_SECRET_KEY:-}
+
+      # Knowledge folder
+      FolderKnowledge__RootPath: /data/sites
+      FolderKnowledge__IncludeSubdirectories: "true"
+      FolderKnowledge__ScanIntervalMinutes: "15"
+      FolderKnowledge__MaxFileCharacters: "200000"
+
+      FastApi__BaseUrl: http://host.docker.internal:8000
+
+    ports:
+      - "15000:8080"
+    volumes:
+      - "E:/NuRavenCorp123:/data/sites:ro"
+    restart: unless-stopped
+    networks:
+      - nrhub
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/client/Dockerfile
+    container_name: nr-frontend
+    depends_on:
+      - backend
+    ports:
+      - "13000:80"
+    restart: unless-stopped
+    networks:
+      - nrhub
+
+  # ── Reverse proxy ─────────────────────────────────────────────────────────────
+
+  nginx:
+    image: nginx:alpine
+    container_name: nr-nginx
+    depends_on:
+      - backend
+      - frontend
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./docker/nginx.crosssite.conf:/etc/nginx/conf.d/default.conf:ro
+    restart: unless-stopped
+    networks:
+      - nrhub
+
+  # ── Cloudflare Tunnel ─────────────────────────────────────────────────────────
+  #
+  # Exposes the nginx proxy to all Cloudflare-hosted domains:
+  #   wise-ravens.com, wiserraven.org, wiseravenshare.com,
+  #   wiseravenstream.com, voterallianceus.com
+  #
+  # To get a tunnel token:
+  #   cloudflared tunnel create nuravencorpllm-tunnel
+  #   cloudflared tunnel token nuravencorpllm-tunnel
+  # Set CLOUDFLARE_TUNNEL_TOKEN in .env.crosssite
+  # Then map hostnames in Cloudflare Zero Trust → Tunnels → Public Hostnames
+  #   pointing all domains to http://nginx:80
+  # ─────────────────────────────────────────────────────────────────────────────
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: nr-cloudflared
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - nginx
+    restart: unless-stopped
+    networks:
+      - nrhub
+
+networks:
+  nrhub:
+    driver: bridge
+    name: nuravencorp-hub
+
+volumes:
+  postgres_data:
+  ollama_data:
