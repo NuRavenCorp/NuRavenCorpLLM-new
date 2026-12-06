@@ -33,6 +33,7 @@ public sealed class SpacesMediaRetentionService
     private readonly string _cdnBaseUrl;
     private readonly string _connectionString;
     private readonly string _zipTable;
+    private readonly bool _supportsObjectAcl;
 
     public SpacesMediaRetentionService(IConfiguration config)
     {
@@ -40,12 +41,16 @@ public sealed class SpacesMediaRetentionService
         _cdnBaseUrl = (config["Spaces:CdnBaseUrl"] ?? string.Empty).TrimEnd('/');
         _connectionString = config.GetConnectionString("DefaultConnection") ?? string.Empty;
         _zipTable = ResolveZipTable(config);
+        var serviceUrl = config["Spaces:ServiceUrl"] ?? "https://nyc3.digitaloceanspaces.com";
+        var isCloudflareR2 = serviceUrl.Contains("cloudflarestorage.com", StringComparison.OrdinalIgnoreCase);
 
         var s3Config = new AmazonS3Config
         {
-            ServiceURL = config["Spaces:ServiceUrl"] ?? "https://nyc3.digitaloceanspaces.com",
-            ForcePathStyle = false
+            ServiceURL = serviceUrl,
+            // R2 endpoints are account-scoped and require path-style bucket addressing.
+            ForcePathStyle = isCloudflareR2
         };
+        _supportsObjectAcl = !isCloudflareR2;
 
         _s3Client = new AmazonS3Client(
             config["Spaces:AccessKey"] ?? string.Empty,
@@ -117,14 +122,19 @@ public sealed class SpacesMediaRetentionService
             cleanedStream.Position = 0;
         }
 
-        await _s3Client.PutObjectAsync(new PutObjectRequest
+        var putRequest = new PutObjectRequest
         {
             BucketName = _bucketName,
             Key = publicKey,
             InputStream = cleanedStream,
-            ContentType = contentType,
-            CannedACL = S3CannedACL.PublicRead
-        }, ct);
+            ContentType = contentType
+        };
+        if (_supportsObjectAcl)
+        {
+            putRequest.CannedACL = S3CannedACL.PublicRead;
+        }
+
+        await _s3Client.PutObjectAsync(putRequest, ct);
 
         await DeleteStagingObjectAsync(stagingKey, ct);
         return new PromotionResult($"{_cdnBaseUrl}/{publicKey}", detectedLocation);
