@@ -447,8 +447,8 @@ public class AssistantController : ControllerBase
         {
             HttpOnly = true,
             IsEssential = true,
-            SameSite = SameSiteMode.Lax,
-            Secure = Request.IsHttps,
+            SameSite = SameSiteMode.None,
+            Secure = true,
             Expires = DateTimeOffset.UtcNow.AddYears(1)
         });
 
