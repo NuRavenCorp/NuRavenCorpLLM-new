@@ -72,6 +72,11 @@ export default defineConfig({
                 secure: false,
                 changeOrigin: true
             },
+            '^/agent': {
+                target,
+                secure: false,
+                changeOrigin: true
+            },
             '^/hubs': {
                 target,
                 secure: false,

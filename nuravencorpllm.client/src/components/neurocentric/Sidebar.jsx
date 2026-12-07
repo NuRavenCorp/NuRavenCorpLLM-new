@@ -16,7 +16,9 @@ export function Sidebar({ tab, onTabChange, conversationId, onSelectConversation
       <h2 className="panel-title">Neurocentric AI</h2>
       <div className="nc-side-list">
         {item('chat', 'Chat')}
-        {item('ingest', 'Knowledge Base')}
+          {item('crawler', '🔍 Route Crawler')}
+          {item('diagnostics', 'Website Repair Diagnostics')}
+          {item('ingest', 'Knowledge Base')}
       </div>
       {tab === 'chat' ? (
         <ConversationList

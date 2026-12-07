@@ -338,6 +338,13 @@ builder.Services.AddScoped<IAssistantLearningSampleRepository, AssistantLearning
 builder.Services.AddHttpClient<ISpeechToTextService, SpeechToTextService>();
 builder.Services.AddHttpClient<ITextToSpeechService, TextToSpeechService>();
 builder.Services.AddHttpClient<IWebGroundingService, WebGroundingService>();
+builder.Services.AddHttpClient("SiteCrawler", c =>
+{
+    c.DefaultRequestHeaders.UserAgent.ParseAdd("NuRavenCrawler/1.0 (+https://nuravencorp.com/bot)");
+    c.DefaultRequestHeaders.Accept.ParseAdd("text/html,application/xhtml+xml,*/*;q=0.8");
+    c.Timeout = TimeSpan.FromSeconds(35);
+});
+builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.Diagnostics.SiteCrawlerService>();
 
 builder.Services.AddScoped<IDataSourceAdapter, PostsDataSource>();
 builder.Services.AddScoped<IDataSourceAdapter, VideosDataSource>();

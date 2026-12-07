@@ -3,6 +3,8 @@ import { MainLayout } from '../components/common/Layout/MainLayout';
 import { Sidebar } from '../components/neurocentric/Sidebar';
 import { ChatPanel } from '../components/neurocentric/ChatPanel';
 import { KnowledgeBasePanel } from '../components/neurocentric/KnowledgeBasePanel';
+import { WebsiteRepairDiagnosticsPanel } from '../components/neurocentric/WebsiteRepairDiagnosticsPanel';
+import { CrawlerPanel } from '../components/neurocentric/CrawlerPanel';
 import { createConversation, listConversations } from '../lib/neurocentricApi';
 import { authToken } from '../lib/neurocentricAuth';
 import { LoginGate } from '../components/neurocentric/LoginGate';
@@ -67,6 +69,10 @@ export default function NeurocentricPage() {
         <main className="nc-main">
           {tab === 'chat' ? (
             loadingConversation ? <p className="tip-text">Loading conversation...</p> : conversationId ? <ChatPanel conversationId={conversationId} /> : null
+          ) : tab === 'crawler' ? (
+            <CrawlerPanel conversationId={conversationId} />
+          ) : tab === 'diagnostics' ? (
+            <WebsiteRepairDiagnosticsPanel conversationId={conversationId} />
           ) : (
             <KnowledgeBasePanel />
           )}
