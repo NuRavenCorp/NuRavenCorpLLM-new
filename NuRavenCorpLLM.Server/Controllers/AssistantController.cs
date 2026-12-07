@@ -50,10 +50,11 @@ public class AssistantController : ControllerBase
         _logger = logger;
     }
 
+    [AllowAnonymous]
     [HttpPost("conversations")]
     public async Task<IActionResult> Create([FromBody] CreateConversationDto dto)
     {
-        var userId = User.GetUserId();
+        var userId = ResolveUserId();
         var conv = await _orchestrator.CreateConversationAsync(
             userId,
             dto.Title,
@@ -62,18 +63,25 @@ public class AssistantController : ControllerBase
         return Ok(ToConversationDto(conv));
     }
 
+    [AllowAnonymous]
     [HttpGet("conversations")]
     public async Task<IActionResult> List()
     {
-        var conversations = await _convRepo.GetByUserAsync(User.GetUserId());
+        var conversations = await _convRepo.GetByUserAsync(ResolveUserId());
         return Ok(conversations.Select(ToConversationDto));
     }
 
+    [AllowAnonymous]
     [HttpGet("conversations/{id:guid}")]
     public async Task<IActionResult> Get(Guid id)
     {
+        var userId = ResolveUserId();
         var conversation = await _convRepo.GetWithMessagesAsync(id);
         if (conversation is null)
+        {
+            return NotFound(new { message = "Conversation not found." });
+        }
+        if (conversation.UserId != userId)
         {
             return NotFound(new { message = "Conversation not found." });
         }
@@ -81,6 +89,7 @@ public class AssistantController : ControllerBase
         return Ok(ToConversationDto(conversation));
     }
 
+    [AllowAnonymous]
     [HttpPost("conversations/{id:guid}/messages")]
     public async Task<IActionResult> Send(Guid id, [FromBody] SendMessageDto dto)
     {
@@ -89,7 +98,13 @@ public class AssistantController : ControllerBase
             return BadRequest(new { message = "Message text is required." });
         }
 
-        var userId = User.GetUserId();
+        var userId = ResolveUserId();
+        var conversation = await _convRepo.GetByIdAsync(id);
+        if (conversation is null || conversation.UserId != userId)
+        {
+            return NotFound(new { message = "Conversation not found." });
+        }
+
         try
         {
             var msg = await _orchestrator.SendAsync(id, userId, dto.Text, dto.IsVoice);
@@ -130,6 +145,46 @@ public class AssistantController : ControllerBase
                 message = "Assistant temporarily unavailable. Please retry shortly."
             });
         }
+    }
+
+    [AllowAnonymous]
+    [HttpPost("/api/chat")]
+    public async Task<IActionResult> ChatCompat([FromBody] ChatCompatRequest? dto)
+    {
+        var text = ResolveCompatText(dto);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return BadRequest(new { message = "Message text is required." });
+        }
+
+        var userId = ResolveUserId();
+        AssistantConversation conversation;
+        if (dto?.ConversationId is Guid conversationId && conversationId != Guid.Empty)
+        {
+            var existingConversation = await _convRepo.GetByIdAsync(conversationId);
+            if (existingConversation is null || existingConversation.UserId != userId)
+            {
+                return NotFound(new { message = "Conversation not found." });
+            }
+            conversation = existingConversation;
+        }
+        else
+        {
+            conversation = await _orchestrator.CreateConversationAsync(
+                userId,
+                string.IsNullOrWhiteSpace(dto?.Title) ? "Ravenchat" : dto!.Title,
+                AssistantPersona.Default,
+                null);
+        }
+
+        var msg = await _orchestrator.SendAsync(conversation.Id, userId, text.Trim(), false);
+        return Ok(new
+        {
+            response = msg.Content,
+            message = msg.Content,
+            conversationId = conversation.Id,
+            messageId = msg.Id
+        });
     }
 
     [HttpPost("audio/transcribe")]
@@ -372,6 +427,68 @@ public class AssistantController : ControllerBase
                    || text.Contains("agency_extensions", StringComparison.OrdinalIgnoreCase));
     }
 
+    private Guid ResolveUserId()
+    {
+        if (User.Identity?.IsAuthenticated == true)
+        {
+            return User.GetUserId();
+        }
+
+        const string guestCookieName = "gideon_guest_id";
+        if (Request.Cookies.TryGetValue(guestCookieName, out var existing)
+            && Guid.TryParse(existing, out var parsed)
+            && parsed != Guid.Empty)
+        {
+            return parsed;
+        }
+
+        var guestId = Guid.NewGuid();
+        Response.Cookies.Append(guestCookieName, guestId.ToString("D"), new CookieOptions
+        {
+            HttpOnly = true,
+            IsEssential = true,
+            SameSite = SameSiteMode.Lax,
+            Secure = Request.IsHttps,
+            Expires = DateTimeOffset.UtcNow.AddYears(1)
+        });
+
+        return guestId;
+    }
+
+    private static string? ResolveCompatText(ChatCompatRequest? dto)
+    {
+        if (dto is null)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(dto.Message))
+        {
+            return dto.Message;
+        }
+
+        if (!string.IsNullOrWhiteSpace(dto.Prompt))
+        {
+            return dto.Prompt;
+        }
+
+        if (!string.IsNullOrWhiteSpace(dto.Input))
+        {
+            return dto.Input;
+        }
+
+        if (!string.IsNullOrWhiteSpace(dto.Text))
+        {
+            return dto.Text;
+        }
+
+        return dto.Messages?
+            .LastOrDefault(m => string.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase))?
+            .Content
+            ?? dto.Messages?.LastOrDefault(m => !string.IsNullOrWhiteSpace(m.Content))?
+            .Content;
+    }
+
     private static ConversationDto ToConversationDto(AssistantConversation conversation)
         => new(
             conversation.Id,
@@ -434,6 +551,15 @@ public class AssistantController : ControllerBase
         string? Note);
     public record SearchKnowledgeDto(string Query, int? TopK, double? MinScore);
     public record CommenceTrainingDto(int LookbackDays = 30, int CurateBatchSize = 100, string? OutputDirectory = null);
+    public record ChatCompatRequest(
+        string? Message,
+        string? Prompt,
+        string? Input,
+        string? Text,
+        Guid? ConversationId,
+        string? Title,
+        ChatCompatMessage[]? Messages);
+    public record ChatCompatMessage(string? Role, string? Content);
     public record ConversationDto(
         Guid Id,
         Guid UserId,
