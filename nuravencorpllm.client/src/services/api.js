@@ -52,7 +52,16 @@ async function request(path, options = {}) {
       }
     }
     const text = await response.text();
-    throw new Error(text || `Request failed: ${response.status}`);
+    let message = text;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object' && typeof parsed.message === 'string') {
+        message = parsed.message;
+      }
+    } catch {
+      // response is plain text; keep the original message body
+    }
+    throw new Error(message || `Request failed: ${response.status}`);
   }
 
   if (options.responseType === 'blob') {

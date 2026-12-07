@@ -16,10 +16,41 @@ export function useAssistant(conversationId) {
     const [streamingText, setStreamingText] = useState('');
     const [isThinking, setIsThinking] = useState(false);
     const connRef = useRef(null);
+    const pendingRequestRef = useRef(null);
+    const restFallbackInFlightRef = useRef(false);
 
     // Track whether we're currently expecting a stream to complete so we can
     // reset isThinking if invoke() resolves without a done/error/blocked event.
     const streamingRef = useRef(false);
+
+    const runRestFallback = useCallback(async (request) => {
+        if (!request || restFallbackInFlightRef.current) return;
+        restFallbackInFlightRef.current = true;
+
+        try {
+            const message = await assistantService.sendMessage(request.conversationId, request.text, false);
+            const normalized = {
+                id: message?.id ?? message?.Id ?? crypto.randomUUID(),
+                role: 'Assistant',
+                content: message?.content ?? message?.Content ?? 'Response received.',
+                status: message?.status ?? message?.Status ?? 'Complete',
+            };
+            setMessages(prev => [...prev, normalized]);
+        } catch (fallbackErr) {
+            setMessages(prev => [...prev, {
+                id: crypto.randomUUID(),
+                role: 'Assistant',
+                content: fallbackErr?.message || 'Message send failed. Please retry shortly.',
+                status: 'Failed',
+            }]);
+        } finally {
+            pendingRequestRef.current = null;
+            setStreamingText('');
+            setIsThinking(false);
+            streamingRef.current = false;
+            restFallbackInFlightRef.current = false;
+        }
+    }, []);
 
     useEffect(() => {
         const conn = new signalR.HubConnectionBuilder()
@@ -55,9 +86,14 @@ export function useAssistant(conversationId) {
                 setStreamingText('');
                 setIsThinking(false);
                 streamingRef.current = false;
+                pendingRequestRef.current = null;
                 return;
             }
             if (type === 'error' || type === 'blocked') {
+                if (error === 'assistant_unavailable' && pendingRequestRef.current) {
+                    void runRestFallback(pendingRequestRef.current);
+                    return;
+                }
                 if (error || type === 'blocked') {
                     setMessages(prev => [...prev, {
                         id: crypto.randomUUID(),
@@ -69,6 +105,7 @@ export function useAssistant(conversationId) {
                 setStreamingText('');
                 setIsThinking(false);
                 streamingRef.current = false;
+                pendingRequestRef.current = null;
             }
         });
 
@@ -89,6 +126,7 @@ export function useAssistant(conversationId) {
                 setIsThinking(false);
                 streamingRef.current = false;
             }
+            pendingRequestRef.current = null;
         });
 
         conn.start()
@@ -104,6 +142,7 @@ export function useAssistant(conversationId) {
         streamingRef.current = true;
         setStreamingText('');
         setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'User', content: text }]);
+        pendingRequestRef.current = { conversationId, text };
 
         const conn = connRef.current;
         const hubReady = conn && conn.state === signalR.HubConnectionState.Connected;
@@ -117,6 +156,7 @@ export function useAssistant(conversationId) {
                     setStreamingText('');
                     setIsThinking(false);
                     streamingRef.current = false;
+                    pendingRequestRef.current = null;
                 }
                 return;
             } catch {
@@ -125,28 +165,8 @@ export function useAssistant(conversationId) {
         }
 
         // REST fallback: used when SignalR is not connected or hub invoke fails.
-        try {
-            const message = await assistantService.sendMessage(conversationId, text, false);
-            const normalized = {
-                id: message?.id ?? message?.Id ?? crypto.randomUUID(),
-                role: 'Assistant',
-                content: message?.content ?? message?.Content ?? 'Response received.',
-                status: message?.status ?? message?.Status ?? 'Complete',
-            };
-            setMessages(prev => [...prev, normalized]);
-        } catch (fallbackErr) {
-            setMessages(prev => [...prev, {
-                id: crypto.randomUUID(),
-                role: 'Assistant',
-                content: fallbackErr?.message || 'Message send failed. Please retry shortly.',
-                status: 'Failed',
-            }]);
-        } finally {
-            setStreamingText('');
-            setIsThinking(false);
-            streamingRef.current = false;
-        }
-    }, [conversationId]);
+        await runRestFallback({ conversationId, text });
+    }, [conversationId, runRestFallback]);
 
     const sendAudio = useCallback(async (blob) => {
         const conn = connRef.current;
