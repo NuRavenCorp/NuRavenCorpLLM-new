@@ -1,0 +1,12 @@
+{
+  "name": "nuravencorpllm-workspace",
+  "private": true,
+  "scripts": {
+    "client:build": "npm --prefix nuravencorpllm.client run build",
+    "cloudflare:deploy": "npm --prefix nuravencorpllm.client run build",
+    "cloudflare:deploy:dry-run": "npm --prefix nuravencorpllm.client run build"
+  },
+  "dependencies": {
+    "postal-mime": "^4.2.1"
+  }
+}
