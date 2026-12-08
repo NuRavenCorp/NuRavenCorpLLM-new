@@ -23,10 +23,12 @@ using NuRavenCorpLLM.Infrastructure.Security;
 using NuRavenCorpLLM.Infrastructure.Vector;
 using NuRavenCorpLLM.Services;
 using NuRavenCorpLLM.Server.Data.Repositories.Assistant;
+using NuRavenCorpLLM.Infrastructure.Observability;
 using NeurocentricAI.Api.Observability;
 using System.Security.Claims;
 using System.Text;
 using System.Net;
+using System.IO.Compression;
 var builder = WebApplication.CreateBuilder(args);
 
 var jwtSettings = JwtAuthSettings.Create(builder.Configuration, builder.Environment.IsDevelopment());
@@ -89,6 +91,22 @@ builder.Services.AddControllers();
 builder.Services.AddSignalR();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<IRoutePerformanceCollector, RoutePerformanceCollector>();
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+});
+builder.Services.Configure<BrotliCompressionProviderOptions>(options =>
+{
+    options.Level = CompressionLevel.Fastest;
+});
+builder.Services.Configure<GzipCompressionProviderOptions>(options =>
+{
+    options.Level = CompressionLevel.Fastest;
+});
+builder.Services.AddResponseCaching();
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("FrontendDev", policy =>
@@ -337,13 +355,16 @@ builder.Services.AddScoped<IAssistantFeedbackRepository, AssistantFeedbackReposi
 builder.Services.AddScoped<IAssistantLearningSampleRepository, AssistantLearningSampleRepository>();
 builder.Services.AddHttpClient<ISpeechToTextService, SpeechToTextService>();
 builder.Services.AddHttpClient<ITextToSpeechService, TextToSpeechService>();
-builder.Services.AddHttpClient<IWebGroundingService, WebGroundingService>();
+builder.Services.AddTransient<ResilientHttpHandler>();
+builder.Services.AddHttpClient<IWebGroundingService, WebGroundingService>()
+    .AddHttpMessageHandler<ResilientHttpHandler>();
 builder.Services.AddHttpClient("SiteCrawler", c =>
 {
     c.DefaultRequestHeaders.UserAgent.ParseAdd("NuRavenCrawler/1.0 (+https://nuravencorp.com/bot)");
     c.DefaultRequestHeaders.Accept.ParseAdd("text/html,application/xhtml+xml,*/*;q=0.8");
     c.Timeout = TimeSpan.FromSeconds(35);
-});
+})
+    .AddHttpMessageHandler<ResilientHttpHandler>();
 builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.Diagnostics.SiteCrawlerService>();
 
 builder.Services.AddScoped<IDataSourceAdapter, PostsDataSource>();
@@ -407,16 +428,20 @@ builder.Services.AddSingleton<NuRavenCorpLLM.Application.Services.MediaAgent.IMe
 builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.MediaAgent.IAgentToolExecutor,
     NuRavenCorpLLM.Application.Services.MediaAgent.AgentToolExecutor>();
 builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.Contracts.IShareStreamContractService,
-    NuRavenCorpLLM.Application.Services.Contracts.ShareStreamContractService>();
+    NuRavenCorpLLM.Application.Services.Contracts.ShareStreamContractService>()
+    .AddHttpMessageHandler<ResilientHttpHandler>();
 builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.Moderation.IContentModerationAgent,
-    NuRavenCorpLLM.Application.Services.Moderation.ContentModerationAgent>();
+    NuRavenCorpLLM.Application.Services.Moderation.ContentModerationAgent>()
+    .AddHttpMessageHandler<ResilientHttpHandler>();
 builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.Contracts.INeurocentricPipelineService,
-    NuRavenCorpLLM.Application.Services.Contracts.NeurocentricPipelineService>();
+    NuRavenCorpLLM.Application.Services.Contracts.NeurocentricPipelineService>()
+    .AddHttpMessageHandler<ResilientHttpHandler>();
 builder.Services.AddSingleton<NuRavenCorpLLM.Controllers.SpacesMediaRetentionService>();
 builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.PasswordAgent.IPasswordEncryptionAgent,
     NuRavenCorpLLM.Application.Services.PasswordAgent.PasswordEncryptionAgentService>();
 builder.Services.AddHttpClient<NuRavenCorpLLM.Application.Services.CrossSiteHub.ICrossSiteHubService,
-    NuRavenCorpLLM.Application.Services.CrossSiteHub.CrossSiteHubService>();
+    NuRavenCorpLLM.Application.Services.CrossSiteHub.CrossSiteHubService>()
+    .AddHttpMessageHandler<ResilientHttpHandler>();
 builder.Services.AddScoped<NuRavenCorpLLM.Controllers.MediaPipelineService>();
 builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseravenshareControl.IWiseravenshareInputLayer,
     NuRavenCorpLLM.Application.Services.WiseravenshareControl.WiseravenshareInputLayer>();
@@ -519,6 +544,30 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+app.UseResponseCompression();
+app.UseResponseCaching();
+app.UseMiddleware<RoutePerformanceMiddleware>();
+
+app.Use(async (context, next) =>
+{
+    await next();
+
+    if (context.Response.StatusCode != StatusCodes.Status200OK || context.Response.Headers.ContainsKey("Cache-Control"))
+    {
+        return;
+    }
+
+    var path = context.Request.Path.Value ?? string.Empty;
+    if (path.StartsWith("/assets/", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".css", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
+    {
+        context.Response.Headers["Cache-Control"] = "public,max-age=86400";
+    }
+});
 
 app.UseCors("FrontendDev");
 
@@ -546,6 +595,30 @@ NeurocentricAI.Api.Feedback.RoutingFeedbackEndpoints.MapRoutingFeedbackEndpoints
 app.MapFallbackToFile("/index.html");
 
 app.Run();
+
+static void ExecuteSqlScript(DbContext db, string sql)
+{
+    var connection = db.Database.GetDbConnection();
+    var shouldClose = connection.State != System.Data.ConnectionState.Open;
+    if (shouldClose)
+    {
+        connection.Open();
+    }
+
+    try
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+    finally
+    {
+        if (shouldClose)
+        {
+            connection.Close();
+        }
+    }
+}
 
 static void EnsureAssistantSchema(ApplicationDbContext db)
 {
@@ -899,7 +972,7 @@ CREATE INDEX IF NOT EXISTS "IX_podcast_writer_ai_owner_next_delivery"
     ON podcast_writer_ai_script_sessions ("OwnerUserId", "NextDeliveryAt");
 """;
 
-    db.Database.ExecuteSqlRaw(sql);
+    ExecuteSqlScript(db, sql);
 
     if (!db.SystemIdentityRecords.Any(x => x.Key == "creator.primary_name"))
     {
@@ -1093,13 +1166,14 @@ static void EnsureAgentMemorySchema(ApplicationDbContext db)
         ON agent_knowledge_chunks USING hnsw ("Embedding" vector_cosine_ops);
     """;
 
-    db.Database.ExecuteSqlRaw(sql);
+    ExecuteSqlScript(db, sql);
 }
 
 static void EnsureNeurocentricSchema(NeurocentricAI.Api.Data.AppDbContext db)
 {
     const string sql = """
 CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 CREATE TABLE IF NOT EXISTS nc_knowledge_bases (
     "Id" uuid PRIMARY KEY,
@@ -1253,5 +1327,5 @@ CREATE TABLE IF NOT EXISTS cross_site_journal_log (
 CREATE INDEX IF NOT EXISTS "IX_cross_site_journal_site_type"
     ON cross_site_journal_log (source_site, event_type, created_at DESC);
 """;
-    db.Database.ExecuteSqlRaw(sql);
+    ExecuteSqlScript(db, sql);
 }
