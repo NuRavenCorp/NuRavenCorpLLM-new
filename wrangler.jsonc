@@ -4,6 +4,12 @@
   "main": "cloudflare/gideon-ui/src/index.ts",
   "compatibility_date": "2026-12-07",
   "compatibility_flags": ["nodejs_compat"],
+  "routes": [
+    {
+      "pattern": "gideon.wiserraven.org/*",
+      "zone_name": "wiserraven.org"
+    }
+  ],
   "vars": {
     "API_ORIGIN": "https://wise-ravens.com"
   },
