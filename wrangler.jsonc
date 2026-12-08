@@ -11,7 +11,7 @@
     }
   ],
   "vars": {
-    "API_ORIGIN": "https://wise-ravens.com"
+    "API_ORIGIN": "https://api.wiseravenshare.com"
   },
   "assets": {
     "directory": "nuravencorpllm.client/dist",
