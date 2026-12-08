@@ -40,7 +40,7 @@ services:
       POSTGRES_USER: nuraven_app
       POSTGRES_PASSWORD: ${DB_PASSWORD:-nuraven-dev-password}
     ports:
-      - "55432:5432"
+      - "56032:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
@@ -155,7 +155,7 @@ services:
       ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=nuraven-app;Username=nuraven_app;Password=${DB_PASSWORD:-nuraven-dev-password};Ssl Mode=Disable"
 
       # Auth
-      Authentication__Jwt__Key: ${JWT_KEY:-change-me-in-production-32chars}
+      Authentication__Jwt__Key: ${JWT_KEY:-change-me-in-production-please-32chars}
       Authentication__Jwt__Issuer: NuRavenCorpLLM
       Authentication__Jwt__Audience: NuRavenCorpLLM.Client
       Authentication__Jwt__ExpiresMinutes: "1440"
@@ -173,6 +173,14 @@ services:
       OpenAI__ApiKey: ${OPENAI_API_KEY:-}
       OpenAI__ChatModel: gpt-4o-mini
       OpenAI__EmbeddingModel: text-embedding-3-small
+
+      # NeurocentricAI deep-reasoning/resource-mining pipeline
+      NeurocentricPipeline__BaseUrl: ${NEUROCENTRIC_PIPELINE_BASE_URL:-http://neurocentricai-server:5100}
+      NeurocentricPipeline__FeedPath: /api/pipeline/feed
+      NeurocentricPipeline__HealthPath: /api/pipeline/health
+      NeurocentricPipeline__ApiKey: ${NEUROCENTRICAI_APP_KEY:-}
+      NeurocentricPipeline__SourceAppName: nuravencorpllm
+      NeurocentricPipeline__RequestTimeoutSeconds: "20"
 
       # Redis
       Redis__Configuration: redis:6379
@@ -243,8 +251,8 @@ services:
       - backend
       - frontend
     ports:
-      - "80:80"
-      - "443:443"
+      - "13080:80"
+      - "13443:443"
     volumes:
       - ./docker/nginx.crosssite.conf:/etc/nginx/conf.d/default.conf:ro
     restart: unless-stopped

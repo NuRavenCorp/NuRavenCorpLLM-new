@@ -61,6 +61,15 @@ public sealed record HubHealthResponse(
     int ActiveSites,
     DateTime CheckedAt);
 
+public sealed record PythonMatrixResult(
+    string SiteKey,
+    string Operation,
+    bool Success,
+    int StatusCode,
+    string ResponseJson,
+    string? Error,
+    DateTime ProcessedAt);
+
 // ── Postgres connection descriptor ────────────────────────────────────────────
 
 /// <summary>

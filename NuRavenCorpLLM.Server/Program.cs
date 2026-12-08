@@ -12,6 +12,7 @@ using NuRavenCorpLLM.Application.Services.Ai.Repositories;
 using NuRavenCorpLLM.Application.Services;
 using NuRavenCorpLLM.Application.Services.Journalism;
 using NuRavenCorpLLM.Application.Services.Assistant;
+using NuRavenCorpLLM.Application.Services.Learning;
 using NuRavenCorpLLM.Application.Services.AgentMemory;
 using NuRavenCorpLLM.Core.Interfaces.Repositories.Assistant;
 using NuRavenCorpLLM.Entities;
@@ -376,6 +377,9 @@ builder.Services.AddScoped<IDataSourceAdapter, CurrencyDataSource>();
 builder.Services.AddScoped<IDataSourceAdapter, TruthDataSource>();
 builder.Services.AddScoped<IDataSourceAdapter, CollaborationDataSource>();
 builder.Services.AddScoped<IDataSourceAdapter, UsersDataSource>();builder.Services.AddScoped<IChatterLearningService, ChatterLearningService>();
+builder.Services.AddSingleton<LearningPipelineConduit>();
+builder.Services.AddSingleton<ILearningPipelineConduit>(sp => sp.GetRequiredService<LearningPipelineConduit>());
+builder.Services.AddSingleton<ILearningPipelineConduitReader>(sp => sp.GetRequiredService<LearningPipelineConduit>());
 builder.Services.AddScoped<IFeedbackLearningService, FeedbackLearningService>();
 builder.Services.AddScoped<NuRavenCorpLLM.Application.Services.WiseRaven.WiseRavenTools>();
 
@@ -418,6 +422,7 @@ builder.Services.AddScoped<NeurocentricAI.Api.Retrieval.AgenticRetriever>();
 builder.Services.AddScoped<NeurocentricAI.Api.Retrieval.RetrieveTool>();
 builder.Services.AddSingleton<NeurocentricAI.Api.Conversations.TitleGenerator>();
 builder.Services.AddHostedService<NeurocentricAI.Api.Routing.CentroidRefresher>();
+builder.Services.AddHostedService<LearningPipelineConduitWorker>();
 builder.Services.AddHostedService<NeurocentricAI.Api.Ingestion.IngestionWorker>();
 
 // Media agent services

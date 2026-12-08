@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: nuraven_app
       POSTGRES_PASSWORD: nuraven-dev-password
     ports:
-      - "55432:5432"
+      - "56032:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       # Runs once on first container start (skipped if data volume already exists)

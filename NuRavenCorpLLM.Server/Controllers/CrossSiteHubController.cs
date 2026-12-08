@@ -79,6 +79,33 @@ public sealed class CrossSiteHubController(ICrossSiteHubService hub) : Controlle
         }
     }
 
+    /// <summary>
+    /// POST /api/hub/python-matrix — Execute shared Python matrix operation.
+    /// Available to wiseravenshare, wiseravenstream, and voterallianceus.
+    /// Authenticated with site API key.
+    /// </summary>
+    [HttpPost("python-matrix")]
+    public async Task<IActionResult> PythonMatrix(
+        [FromBody] PythonMatrixRequest req, CancellationToken ct)
+    {
+        var siteKey = await AuthenticateSiteFromHeaderAsync(ct);
+        if (siteKey is null) return Unauthorized();
+
+        try
+        {
+            var result = await hub.ExecutePythonMatrixAsync(
+                siteKey,
+                req.Operation,
+                req.PayloadJson ?? "{}",
+                ct);
+            return Ok(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
     // ── Hub-to-site: admin routes ──────────────────────────────────────────────
 
     /// <summary>GET /api/hub/sites — List all registered sites (admin only).</summary>
@@ -139,3 +166,7 @@ public sealed record HubQueryRequest(
 public sealed record PushEventRequest(
     string EventType,
     object Payload);
+
+public sealed record PythonMatrixRequest(
+    string Operation,
+    string? PayloadJson = "{}");

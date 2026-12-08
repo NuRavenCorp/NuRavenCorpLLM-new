@@ -41,16 +41,16 @@ public class LearningPipelineConduit : ILearningPipelineConduit, ILearningPipeli
 public class LearningPipelineConduitWorker : BackgroundService
 {
     private readonly ILearningPipelineConduitReader _reader;
-    private readonly IChatterLearningService _learning;
+    private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<LearningPipelineConduitWorker> _logger;
 
     public LearningPipelineConduitWorker(
         ILearningPipelineConduitReader reader,
-        IChatterLearningService learning,
+        IServiceScopeFactory scopeFactory,
         ILogger<LearningPipelineConduitWorker> logger)
     {
         _reader = reader;
-        _learning = learning;
+        _scopeFactory = scopeFactory;
         _logger = logger;
     }
 
@@ -68,7 +68,9 @@ public class LearningPipelineConduitWorker : BackgroundService
 
                 var context = $"source=learning-ui;submission={submission.SubmissionId};createdAt={submission.CreatedAtUtc:O}";
 
-                await _learning.ObservePlatformChatterAsync(submission.UserId, text, context, sourceId: null);
+                using var scope = _scopeFactory.CreateScope();
+                var learning = scope.ServiceProvider.GetRequiredService<IChatterLearningService>();
+                await learning.ObservePlatformChatterAsync(submission.UserId, text, context, sourceId: null);
             }
             catch (Exception ex)
             {

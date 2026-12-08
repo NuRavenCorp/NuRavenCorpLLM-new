@@ -9,6 +9,7 @@ services:
     depends_on:
       - inference-worker-1
       - inference-worker-2
+    restart: unless-stopped
 
   # Independent isolated model serving execution instances
   inference-worker-1:
@@ -40,6 +41,7 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+    restart: unless-stopped
 
   inference-worker-2:
     build:
@@ -70,6 +72,7 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+    restart: unless-stopped
 
 volumes:
   hf_cache:

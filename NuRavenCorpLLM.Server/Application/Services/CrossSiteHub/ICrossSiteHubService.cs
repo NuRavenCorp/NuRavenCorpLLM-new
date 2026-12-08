@@ -80,6 +80,17 @@ public interface ICrossSiteHubService
         Dictionary<string, object?>? parameters = null,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// Executes a Python matrix operation through the configured FastAPI worker.
+    /// Intended for cross-site compute shared by WiseRavenShare, WiseRavenStream,
+    /// and VoterAllianceUS.
+    /// </summary>
+    Task<PythonMatrixResult> ExecutePythonMatrixAsync(
+        string siteKey,
+        string operation,
+        string payloadJson,
+        CancellationToken ct = default);
+
     // ── Health ─────────────────────────────────────────────────────────────────
 
     /// <summary>Hub health check including Postgres connectivity.</summary>

@@ -22,6 +22,12 @@ public sealed class CrossSiteHubService(
     private readonly string _d1BaseUrl =
         $"https://api.cloudflare.com/client/v4/accounts/{config["Cloudflare:AccountId"]}/d1/database/{config["Cloudflare:D1:NuRavenCorpLLMDbId"]}/query";
     private readonly string _d1Token = config["Cloudflare:ApiToken"] ?? string.Empty;
+    private static readonly HashSet<string> MatrixEnabledSites = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "wiseravenshare",
+        "wiseravenstream",
+        "voterallianceus"
+    };
 
     private static readonly string HubVersion = "1.0.0";
 
@@ -172,6 +178,98 @@ public sealed class CrossSiteHubService(
         }
 
         return results;
+    }
+
+    /// <inheritdoc/>
+    public async Task<PythonMatrixResult> ExecutePythonMatrixAsync(
+        string siteKey, string operation, string payloadJson, CancellationToken ct = default)
+    {
+        if (!MatrixEnabledSites.Contains(siteKey))
+            throw new InvalidOperationException(
+                $"Site '{siteKey}' is not enabled for Python matrix operations.");
+
+        if (string.IsNullOrWhiteSpace(operation))
+            throw new InvalidOperationException("Operation is required.");
+
+        var fastApiBase = (config["FastApi:BaseUrl"] ?? "http://127.0.0.1:8000").TrimEnd('/');
+        var matrixPath = config["FastApi:MatrixPath"] ?? "/api/matrix/execute";
+        if (!matrixPath.StartsWith('/')) matrixPath = "/" + matrixPath;
+        var url = $"{fastApiBase}{matrixPath}";
+        var now = DateTime.UtcNow;
+
+        object payloadObj;
+        try
+        {
+            payloadObj = string.IsNullOrWhiteSpace(payloadJson)
+                ? new { }
+                : JsonSerializer.Deserialize<object>(payloadJson) ?? new { };
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException("payloadJson must be valid JSON.");
+        }
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = JsonContent.Create(new
+            {
+                siteKey,
+                operation,
+                payload = payloadObj,
+                requestedAt = now
+            })
+        };
+
+        HttpResponseMessage resp;
+        try
+        {
+            resp = await http.SendAsync(req, ct);
+        }
+        catch (Exception ex)
+        {
+            await D1ExecuteAsync($"""
+                INSERT INTO cross_site_events (id, source_site, event_type, payload, status, error, created_at)
+                VALUES ('{Guid.NewGuid()}', '{Esc(siteKey)}', 'python.matrix.execute',
+                        '{Esc(payloadJson)}', 'error', '{Esc(ex.Message)}', '{now:o}')
+                """, ct);
+
+            return new PythonMatrixResult(
+                SiteKey: siteKey,
+                Operation: operation,
+                Success: false,
+                StatusCode: 0,
+                ResponseJson: "{}",
+                Error: ex.Message,
+                ProcessedAt: DateTime.UtcNow);
+        }
+
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        var success = resp.IsSuccessStatusCode;
+
+        await D1ExecuteAsync($"""
+            INSERT INTO cross_site_events (id, source_site, event_type, payload, status, error, created_at)
+            VALUES ('{Guid.NewGuid()}', '{Esc(siteKey)}', 'python.matrix.execute',
+                    '{Esc(payloadJson)}', '{(success ? "processed" : "error")}',
+                    '{Esc(success ? string.Empty : $"HTTP {(int)resp.StatusCode}")}', '{DateTime.UtcNow:o}')
+            """, ct);
+
+        await using var cmd = pgSource.CreateCommand("""
+            INSERT INTO cross_site_journal_log (source_site, event_type, payload_json, created_at)
+            VALUES ($1, $2, $3, NOW())
+            """);
+        cmd.Parameters.AddWithValue(siteKey);
+        cmd.Parameters.AddWithValue("python.matrix.execute");
+        cmd.Parameters.AddWithValue(payloadJson);
+        await cmd.ExecuteNonQueryAsync(ct);
+
+        return new PythonMatrixResult(
+            SiteKey: siteKey,
+            Operation: operation,
+            Success: success,
+            StatusCode: (int)resp.StatusCode,
+            ResponseJson: string.IsNullOrWhiteSpace(body) ? "{}" : body,
+            Error: success ? null : $"HTTP {(int)resp.StatusCode}",
+            ProcessedAt: DateTime.UtcNow);
     }
 
     // ── Health ─────────────────────────────────────────────────────────────────
