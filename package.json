@@ -1,12 +1,15 @@
 {
   "name": "nuravencorpllm-workspace",
   "private": true,
+  "devDependencies": {
+    "wrangler": "^4.170.0"
+  },
   "scripts": {
     "client:install": "npm --prefix nuravencorpllm.client install",
     "client:build": "npm --prefix nuravencorpllm.client run build",
     "cloudflare:build": "npm --prefix nuravencorpllm.client install && npm --prefix nuravencorpllm.client run build",
-    "cloudflare:deploy": "npm --prefix nuravencorpllm.client install && npm --prefix nuravencorpllm.client run build",
-    "cloudflare:deploy:dry-run": "npm --prefix nuravencorpllm.client install && npm --prefix nuravencorpllm.client run build"
+    "cloudflare:deploy": "npm run cloudflare:build && wrangler deploy --config wrangler.jsonc",
+    "cloudflare:deploy:dry-run": "npm run cloudflare:build && wrangler deploy --dry-run --config wrangler.jsonc"
   },
   "dependencies": {
     "postal-mime": "^4.2.1"
