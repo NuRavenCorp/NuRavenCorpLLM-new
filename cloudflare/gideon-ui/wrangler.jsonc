@@ -1,0 +1,35 @@
+{
+  "name": "gideon-ui",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-09",
+  "compatibility_flags": ["nodejs_compat"],
+  "build": {
+    "command": "npm install && npm run build",
+    "cwd": "../../nuravencorpllm.client"
+  },
+  "site": {
+    "bucket": "../../nuravencorpllm.client/dist"
+  },
+  "routes": [
+    {
+      "pattern": "gideon.wiseraven.org/*",
+      "zone_name": "wiseraven.org"
+    }
+  ],
+  "vars": {
+    "API_ORIGIN": "https://nuravencorpllm-api-wiserraven.ondigitalocean.app"
+  },
+  "env": {
+    "production": {
+      "vars": {
+        "API_ORIGIN": "https://nuravencorpllm-api-wiserraven.ondigitalocean.app"
+      },
+      "routes": [
+        {
+          "pattern": "gideon.wiseraven.org/*",
+          "zone_name": "wiseraven.org"
+        }
+      ]
+    }
+  }
+}

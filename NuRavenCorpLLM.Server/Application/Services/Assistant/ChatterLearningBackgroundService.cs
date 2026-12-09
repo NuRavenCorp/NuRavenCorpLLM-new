@@ -28,23 +28,12 @@ public class ChatterLearningBackgroundService : BackgroundService
                 await feedback.ApplyFeedbackToSamplesAsync(stoppingToken);
                 await learning.CurateAndPromoteAsync(100);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Learning background loop failed");
             }
 
-            try
-            {
-                await Task.Delay(TimeSpan.FromMinutes(15), stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
+            await Task.Delay(TimeSpan.FromMinutes(15), stoppingToken);
         }
     }
 }

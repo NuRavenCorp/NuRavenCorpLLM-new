@@ -69,23 +69,12 @@ public sealed class CentroidRefresher(
                     router.SetCentroid(target, centroid);
                 }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
             catch (Exception ex)
             {
                 log.LogWarning(ex, "Centroid refresh failed");
             }
 
-            try
-            {
-                await Task.Delay(TimeSpan.FromMinutes(15), stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
+            await Task.Delay(TimeSpan.FromMinutes(15), stoppingToken);
         }
     }
 }
