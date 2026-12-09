@@ -6,6 +6,7 @@ using NuRavenCorpLLM.Application.Algtorithms;
 using NuRavenCorpLLM.Application.Services.Ai;
 using NuRavenCorpLLM.Application.Services.Ai.Repositories;
 using NuRavenCorpLLM.Application.Services.Assistant;
+using NuRavenCorpLLM.Application.Services.AgentNetwork;
 using NuRavenCorpLLM.Application.Services.Learning;
 using NuRavenCorpLLM.Core.Interfaces.Repositories.Assistant;
 using NuRavenCorpLLM.Entities.Ai.DataSources;
@@ -45,7 +46,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             OnMessageReceived = context =>
             {
                 var path = context.HttpContext.Request.Path;
-                if (!path.StartsWithSegments("/hubs/assistant") && !path.StartsWithSegments("/hubs/ai-data"))
+                if (!path.StartsWithSegments("/hubs"))
                 {
                     return Task.CompletedTask;
                 }
@@ -70,6 +71,17 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("FrontendDev", policy =>
     {
+        var configuredOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+        if (configuredOrigins.Length > 0)
+        {
+            policy
+                .WithOrigins(configuredOrigins)
+                .AllowAnyHeader()
+                .AllowAnyMethod()
+                .AllowCredentials();
+            return;
+        }
+
         policy
             .WithOrigins("http://localhost:5173", "http://127.0.0.1:5173")
             .AllowAnyHeader()
@@ -83,6 +95,7 @@ builder.Services.AddCors(options =>
 builder.Services.AddScoped<ILlmIntentRouter, LlmIntentRouter>();
 builder.Services.AddScoped<IAiDataOrchestrator, AiDataOrchestrator>();
 builder.Services.Configure<FolderKnowledgeOptions>(builder.Configuration.GetSection("FolderKnowledge"));
+builder.Services.Configure<AgentNetworkOptions>(builder.Configuration.GetSection("AgentNetwork"));
 builder.Services.Configure<OpenAiOptions>(builder.Configuration.GetSection("OpenAI"));
 builder.Services.Configure<NuRavenCorpLLM.Application.Services.AssistantOptions>(builder.Configuration.GetSection("Assistant"));
 builder.Services.Configure<WhisperOptions>(builder.Configuration.GetSection("Whisper"));
@@ -137,6 +150,7 @@ builder.Services.AddScoped<IDataSourceAdapter, CurrencyDataSource>();
 builder.Services.AddScoped<IDataSourceAdapter, TruthDataSource>();
 builder.Services.AddScoped<IDataSourceAdapter, CollaborationDataSource>();
 builder.Services.AddScoped<IDataSourceAdapter, UsersDataSource>();
+builder.Services.AddHttpClient<IAgentNetworkService, AgentNetworkService>();
 
 builder.Services.AddHostedService<AiDataSeedService>();
 var openAiApiKey = builder.Configuration["OpenAI:ApiKey"];
