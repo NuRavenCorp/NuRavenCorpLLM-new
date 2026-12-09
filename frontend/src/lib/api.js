@@ -1,9 +1,41 @@
 import axios from 'axios';
 
-const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+function isLoopbackHost(hostname) {
+  return hostname === 'localhost'
+    || hostname === '127.0.0.1'
+    || hostname === '::1'
+    || hostname.startsWith('127.');
+}
+
+function isPublicBrowserHost() {
+  if (typeof window === 'undefined') return false;
+  return !isLoopbackHost(window.location.hostname);
+}
+
+function normalizeApiBase(value) {
+  const raw = String(value || '').trim().replace(/\/+$/, '');
+  if (!raw) {
+    return '/api';
+  }
+
+  try {
+    const url = new URL(raw, typeof window !== 'undefined' ? window.location.origin : undefined);
+    if (isPublicBrowserHost() && isLoopbackHost(url.hostname)) {
+      return '/api';
+    }
+
+    return /\/api$/i.test(url.pathname)
+      ? `${url.origin}${url.pathname}`
+      : `${url.origin}${url.pathname}/api`;
+  } catch {
+    return /\/api$/i.test(raw) ? raw : `${raw}/api`;
+  }
+}
+
+const baseURL = normalizeApiBase(import.meta.env.VITE_API_URL);
 
 export const api = axios.create({
-  baseURL: `${baseURL}/api`,
+  baseURL,
   headers: { 'Content-Type': 'application/json' },
 });
 

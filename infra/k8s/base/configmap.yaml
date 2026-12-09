@@ -9,4 +9,4 @@ data:
   FolderKnowledge__ScanIntervalMinutes: "15"
   FolderKnowledge__MaxFileCharacters: "200000"
   FolderKnowledge__AllowedExtensions: .txt,.md,.json,.csv,.xml,.yml,.yaml,.html,.htm
-  SPACES_ENDPOINT: nyc3.digitaloceanspaces.com
+  SPACES_ENDPOINT: https://bd21cb9d2d9da09ed6e8f9337c01c9c9.r2.cloudflarestorage.com

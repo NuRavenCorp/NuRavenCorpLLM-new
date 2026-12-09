@@ -16,9 +16,36 @@ export function SemanticSearch({ onResults }) {
     if (!query.trim()) { setResults(null); onResults?.(null); return; }
     setLoading(true);
     try {
-      const { data } = await api.post(`${endpoints.knowledge}/search`, { query, topK: 8 });
-      setResults(data);
-      onResults?.(data);
+      const { data } = await api.get(endpoints.knowledge);
+      const normalized = (Array.isArray(data) ? data : [])
+        .map((item) => {
+          const title = item.fileName ?? item.title ?? 'Untitled document';
+          const content = `${item.chunkCount ?? 0} indexed chunks${item.agentId ? ` · agent ${item.agentId}` : ''}`;
+          const isMatch = title.toLowerCase().includes(query.toLowerCase());
+          return {
+            id: item.id ?? `${item.agentId ?? 'global'}:${title}`,
+            title,
+            content,
+            source: item.agentId ? `agent:${item.agentId}` : 'global',
+            score: isMatch ? 0.75 : 0.45
+          };
+        })
+        .filter((entry) => entry.title.toLowerCase().includes(query.toLowerCase()))
+        .slice(0, 8);
+
+      setResults(normalized);
+      onResults?.(normalized);
+    } catch (error) {
+      setResults([
+        {
+          id: 'error',
+          title: 'Search unavailable',
+          content: error?.response?.data?.message || error?.message || 'Knowledge index is currently unavailable.',
+          source: 'system',
+          score: 0
+        }
+      ]);
+      onResults?.([]);
     } finally { setLoading(false); }
   };
 

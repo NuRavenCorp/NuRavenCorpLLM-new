@@ -20,11 +20,21 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const { data } = await api.post('/auth/login', { email, password });
-      login(data.token, data.user || { email, name: data.name });
+      const token = data?.token || data?.accessToken || data?.jwtToken;
+      if (!token) {
+        throw new Error('No token returned from server.');
+      }
+
+      const userPayload = data?.user || {
+        email: data?.email || email,
+        name: data?.name || data?.displayName || email.split('@')[0]
+      };
+
+      login(token, userPayload);
       toast.success('Welcome back');
-      navigate('/');
+      navigate('/', { replace: true });
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Login failed');
+      toast.error(err?.response?.data?.message || err?.message || 'Login failed');
     } finally {
       setLoading(false);
     }
