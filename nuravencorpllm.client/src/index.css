@@ -371,6 +371,31 @@ a {
   max-width: 980px;
 }
 
+.privacy-stack {
+  display: grid;
+  gap: 14px;
+  max-width: 980px;
+}
+
+.privacy-policy h2 {
+  margin: 0 0 10px;
+}
+
+.privacy-policy p,
+.privacy-policy li {
+  line-height: 1.6;
+  color: #d5d9e6;
+}
+
+.privacy-policy ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.privacy-policy a {
+  color: #a7b7ff;
+}
+
 .learning-section h2 {
   margin-top: 0;
 }

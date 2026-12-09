@@ -17,6 +17,13 @@ export const MainLayout = ({ children }) => (
           <span className="side-nav-icon">📘</span>
           <span>Learning</span>
         </NavLink>
+        <NavLink
+          to="/privacy"
+          className={({ isActive }) => `side-nav-item${isActive ? ' active' : ''}`}
+        >
+          <span className="side-nav-icon">🔒</span>
+          <span>Privacy</span>
+        </NavLink>
       </nav>
     </aside>
     <section className="app-content">{children}</section>
