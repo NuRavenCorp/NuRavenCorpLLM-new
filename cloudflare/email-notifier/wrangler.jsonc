@@ -1,0 +1,9 @@
+{
+  "name": "nr-email-notifier",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-06",
+  "send_email": [
+    { "name": "EMAIL" }
+  ]
+}
+

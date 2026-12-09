@@ -1,4 +1,5 @@
 import { authToken } from './neurocentricAuth';
+import { resolveApiBase } from './runtimeUrls';
 
 const normalizeBase = (value) => {
   const raw = String(value || '').trim().replace(/\/+$/, '');
@@ -6,7 +7,7 @@ const normalizeBase = (value) => {
   return raw;
 };
 
-export const API = normalizeBase(import.meta.env.VITE_API_URL || '');
+export const API = normalizeBase(resolveApiBase(import.meta.env.VITE_API_URL, ''));
 
 export const toApiUrl = (path) => {
   const normalized = path.startsWith('/') ? path : `/${path}`;

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as signalR from '@microsoft/signalr';
 import { aiDataService } from '../services/aiDataService';
+import { resolveHubOrigin } from '../lib/runtimeUrls';
+
+const HUB_ORIGIN = resolveHubOrigin(import.meta.env.VITE_WS_URL);
 
 export function useAiData() {
   const [events, setEvents] = useState([]);
@@ -12,7 +15,7 @@ export function useAiData() {
 
   useEffect(() => {
     const conn = new signalR.HubConnectionBuilder()
-      .withUrl(`${import.meta.env.VITE_WS_URL || ''}/hubs/ai-data`, {
+      .withUrl(`${HUB_ORIGIN}/hubs/ai-data`, {
         accessTokenFactory: () => localStorage.getItem('accessToken') || ''
       })
       .withAutomaticReconnect()

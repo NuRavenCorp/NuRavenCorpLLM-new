@@ -1,0 +1,20 @@
+{
+  "created_at_utc": "2026-11-28T18:36:55.835420+00:00",
+  "brain_region": "prefrontal_cortex",
+  "brain_function": "code_format_compliance",
+  "model_id": ".\\qwen-agent-wiseravenshare",
+  "dataset_id": ".\\data\\finetune_wiseravenshare_agent_mistakes\\combined_train.jsonl",
+  "mistake_dataset": ".\\data\\finetune_wiseravenshare_agent_mistakes\\coder_format_fix_20261128.jsonl",
+  "mistake_multiplier": 10,
+  "output_dir": ".\\qwen-agent-wiseravenshare-coderfix-20261128",
+  "max_steps": 120,
+  "batch_size": 1,
+  "gradient_accumulation": 8,
+  "effective_batch_size": 8,
+  "max_seq_len": 768,
+  "learning_rate": 0.0002,
+  "device": "cuda",
+  "use_gpu": true,
+  "use_4bit": true,
+  "dataset_examples": 115
+}

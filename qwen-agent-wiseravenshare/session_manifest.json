@@ -1,0 +1,20 @@
+{
+  "created_at_utc": "2026-11-27T18:01:21.565547+00:00",
+  "brain_region": "prefrontal_cortex",
+  "brain_function": "agent_orchestration",
+  "model_id": "Qwen/Qwen2.5-Coder-7B-Instruct",
+  "dataset_id": ".\\data\\finetune_wiseravenshare_agent\\combined_train.jsonl",
+  "mistake_dataset": ".\\data\\finetune_wiseravenshare_agent_mistakes\\combined_train.jsonl",
+  "mistake_multiplier": 4,
+  "output_dir": ".\\qwen-agent-wiseravenshare",
+  "max_steps": 1000,
+  "batch_size": 1,
+  "gradient_accumulation": 8,
+  "effective_batch_size": 8,
+  "max_seq_len": 768,
+  "learning_rate": 0.0002,
+  "device": "cuda",
+  "use_gpu": true,
+  "use_4bit": true,
+  "dataset_examples": 5760
+}

@@ -83,6 +83,7 @@ Core behavior:
     public bool EnableWebGrounding { get; set; } = true;
     public bool EnableLearning { get; set; } = true;
     public bool EnableNeurocentricFallback { get; set; } = true;
+    public bool EnableNeurocentricExplicitRouting { get; set; } = true;
     public int MaxResponseTokens { get; set; } = 2048;
 }
 
@@ -216,6 +217,10 @@ public class AssistantOrchestrator : IAssistantOrchestrator
             MaxTokens = _opts.MaxResponseTokens
         };
 
+        var routeDirectToNeurocentric = _opts.EnableNeurocentricFallback
+            && _opts.EnableNeurocentricExplicitRouting
+            && ShouldRouteDirectlyToNeurocentric(userText);
+
         // 5. Call LLM
         var sw = Stopwatch.StartNew();
         AssistantMessage assistantMsg;
@@ -223,15 +228,59 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         int completionTokens = 0;
         try
         {
-            var response = await _llm.CompleteAsync(request, ct);
-            var finalContent = response.Content;
-            if (_opts.EnableNeurocentricFallback && ShouldEscalateToNeurocentric(response.Content))
+            if (routeDirectToNeurocentric)
             {
-                var neurocentricReply = await TryGetNeurocentricFallbackReplyAsync(
+                var directReply = await TryGetNeurocentricPipelineReplyAsync(
                     conversationId,
                     userId,
                     userText,
                     request,
+                    topic: "assistant_deep_reasoning_request",
+                    path: "assistant_explicit_routing",
+                    ct);
+                if (!string.IsNullOrWhiteSpace(directReply))
+                {
+                    assistantMsg = new AssistantMessage
+                    {
+                        ConversationId = conversationId,
+                        Role = AssistantRole.Assistant,
+                        Content = directReply,
+                        LatencyMs = (int)sw.ElapsedMilliseconds,
+                        PromptTokens = 0,
+                        CompletionTokens = 0,
+                        Citations = JsonSerializer.SerializeToDocument(new
+                        {
+                            rag = ragHits.Select(h => new { h.Id, h.Title, h.Source, h.SourceUrl, h.Score }),
+                            web = webSnippets.Select(s => new { s.Title, s.Url, s.Snippet })
+                        }),
+                        Status = AssistantMessageStatus.Complete
+                    };
+                    await _msgRepo.AddAsync(assistantMsg);
+                    conv.MessageCount += 2;
+                    conv.LastMessageAt = DateTime.UtcNow;
+                    conv.TokenUsage += promptTokens + completionTokens;
+                    await _convRepo.UpdateAsync(conv);
+
+                    if (_opts.EnableLearning)
+                    {
+                        _ = Task.Run(() => _learning.ObserveAsync(conv, userMsg, assistantMsg, ragHits, webSnippets));
+                    }
+
+                    return assistantMsg;
+                }
+            }
+
+            var response = await _llm.CompleteAsync(request, ct);
+            var finalContent = response.Content;
+            if (_opts.EnableNeurocentricFallback && ShouldEscalateToNeurocentric(response.Content))
+            {
+                var neurocentricReply = await TryGetNeurocentricPipelineReplyAsync(
+                    conversationId,
+                    userId,
+                    userText,
+                    request,
+                    topic: "assistant_fallback_request",
+                    path: "assistant_fallback",
                     ct);
                 if (!string.IsNullOrWhiteSpace(neurocentricReply))
                 {
@@ -261,7 +310,14 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         {
             _logger.LogError(ex, "LLM upstream failure in SendAsync for conversation {ConversationId}", conversationId);
             var neurocentricReply = _opts.EnableNeurocentricFallback
-                ? await TryGetNeurocentricFallbackReplyAsync(conversationId, userId, userText, request, ct)
+                ? await TryGetNeurocentricPipelineReplyAsync(
+                    conversationId,
+                    userId,
+                    userText,
+                    request,
+                    topic: "assistant_fallback_request",
+                    path: "assistant_fallback",
+                    ct)
                 : null;
             assistantMsg = new AssistantMessage
             {
@@ -360,6 +416,55 @@ public class AssistantOrchestrator : IAssistantOrchestrator
             MaxTokens = _opts.MaxResponseTokens
         };
 
+        var routeDirectToNeurocentric = _opts.EnableNeurocentricFallback
+            && _opts.EnableNeurocentricExplicitRouting
+            && ShouldRouteDirectlyToNeurocentric(userText);
+
+        if (routeDirectToNeurocentric)
+        {
+            var directReply = await TryGetNeurocentricPipelineReplyAsync(
+                conversationId,
+                userId,
+                userText,
+                request,
+                topic: "assistant_deep_reasoning_request",
+                path: "assistant_explicit_routing",
+                ct);
+            if (!string.IsNullOrWhiteSpace(directReply))
+            {
+                yield return new AssistantStreamEvent("delta", directReply, null, null);
+
+                var directMessage = new AssistantMessage
+                {
+                    ConversationId = conversationId,
+                    Role = AssistantRole.Assistant,
+                    Content = directReply,
+                    LatencyMs = 0,
+                    PromptTokens = 0,
+                    CompletionTokens = 0,
+                    Citations = JsonSerializer.SerializeToDocument(new
+                    {
+                        rag = ragHits.Select(h => new { h.Id, h.Title, h.Source, h.SourceUrl, h.Score }),
+                        web = webSnippets.Select(s => new { s.Title, s.Url, s.Snippet })
+                    }),
+                    Status = AssistantMessageStatus.Complete
+                };
+                await _msgRepo.AddAsync(directMessage);
+
+                conv.MessageCount += 2;
+                conv.LastMessageAt = DateTime.UtcNow;
+                await _convRepo.UpdateAsync(conv);
+
+                if (_opts.EnableLearning)
+                {
+                    _ = Task.Run(() => _learning.ObserveAsync(conv, userMsg, directMessage, ragHits, webSnippets));
+                }
+
+                yield return new AssistantStreamEvent("done", null, ToStreamMessage(directMessage), null);
+                yield break;
+            }
+        }
+
         var sb = new StringBuilder();
         var sw = Stopwatch.StartNew();
         int promptTokens = 0, completionTokens = 0;
@@ -397,11 +502,13 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         }
         if (_opts.EnableNeurocentricFallback && (streamFailed || string.IsNullOrWhiteSpace(sb.ToString())))
         {
-            var neurocentricReply = await TryGetNeurocentricFallbackReplyAsync(
+            var neurocentricReply = await TryGetNeurocentricPipelineReplyAsync(
                 conversationId,
                 userId,
                 userText,
                 request,
+                topic: "assistant_fallback_request",
+                path: "assistant_fallback",
                 ct);
             if (!string.IsNullOrWhiteSpace(neurocentricReply))
             {
@@ -561,16 +668,18 @@ public class AssistantOrchestrator : IAssistantOrchestrator
     private static bool IsUpstreamServiceFailure(Exception ex)
         => ex is HttpRequestException or TaskCanceledException or TimeoutException;
 
-    private async Task<string?> TryGetNeurocentricFallbackReplyAsync(
+    private async Task<string?> TryGetNeurocentricPipelineReplyAsync(
         Guid conversationId,
         Guid userId,
         string userText,
         LlmRequest originalRequest,
+        string topic,
+        string path,
         CancellationToken ct)
     {
         var metadata = JsonSerializer.SerializeToElement(new
         {
-            path = "assistant_fallback",
+            path,
             conversationId,
             userId,
             maxTokens = originalRequest.MaxTokens,
@@ -588,7 +697,7 @@ public class AssistantOrchestrator : IAssistantOrchestrator
         {
             var result = await _neurocentricPipeline.FeedAsync(
                 new NeurocentricFeedRequest(
-                    Topic: "assistant_fallback_request",
+                    Topic: topic,
                     Content: fallbackPayload,
                     SessionId: conversationId.ToString("N"),
                     CorrelationId: $"{conversationId:N}-{DateTime.UtcNow:yyyyMMddHHmmss}",
@@ -634,6 +743,22 @@ public class AssistantOrchestrator : IAssistantOrchestrator
                || text.Contains("I don't know", StringComparison.OrdinalIgnoreCase)
                || text.Contains("I do not know", StringComparison.OrdinalIgnoreCase)
                || text.Contains("unable to", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool ShouldRouteDirectlyToNeurocentric(string userText)
+    {
+        if (string.IsNullOrWhiteSpace(userText))
+        {
+            return false;
+        }
+
+        var text = userText.Trim();
+        return text.Contains("deep reasoning", StringComparison.OrdinalIgnoreCase)
+               || text.Contains("deep-think", StringComparison.OrdinalIgnoreCase)
+               || text.Contains("deep think", StringComparison.OrdinalIgnoreCase)
+               || text.Contains("mine resources", StringComparison.OrdinalIgnoreCase)
+               || text.Contains("resource mining", StringComparison.OrdinalIgnoreCase)
+               || text.Contains("neurocentric", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string? ExtractNeurocentricReply(string? body)

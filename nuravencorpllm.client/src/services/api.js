@@ -1,3 +1,5 @@
+import { resolveApiBase } from '../lib/runtimeUrls';
+
 const normalizeApiBase = (value) => {
   const raw = String(value || '').trim().replace(/\/+$/, '');
   if (!raw) return '/api';
@@ -5,7 +7,7 @@ const normalizeApiBase = (value) => {
   return `${raw}/api`;
 };
 
-const API_BASE = normalizeApiBase(import.meta.env.VITE_API_URL || '/api');
+const API_BASE = normalizeApiBase(resolveApiBase(import.meta.env.VITE_API_URL, '/api'));
 
 function normalizePath(path) {
   let normalized = String(path || '').trim();

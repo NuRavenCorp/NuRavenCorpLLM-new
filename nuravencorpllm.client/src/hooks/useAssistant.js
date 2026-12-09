@@ -2,13 +2,11 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import * as signalR from '@microsoft/signalr';
 import { assistantService } from '../services/assistantservice';
+import { resolveHubOrigin } from '../lib/runtimeUrls';
 
 // Derive hub base from VITE_WS_URL or same origin so it works in both dev and prod.
 const HUB_ORIGIN = (() => {
-    const raw = (import.meta.env.VITE_WS_URL || '').trim().replace(/\/+$/, '');
-    if (raw) return raw;
-    if (typeof window !== 'undefined') return window.location.origin;
-    return '';
+    return resolveHubOrigin(import.meta.env.VITE_WS_URL);
 })();
 
 export function useAssistant(conversationId) {

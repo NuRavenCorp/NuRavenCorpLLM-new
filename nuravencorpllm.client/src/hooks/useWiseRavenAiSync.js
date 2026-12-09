@@ -1,11 +1,9 @@
 import { useEffect, useRef } from 'react';
 import * as signalR from '@microsoft/signalr';
+import { resolveHubOrigin } from '../lib/runtimeUrls';
 
 const HUB_ORIGIN = (() => {
-  const raw = (import.meta.env.VITE_WS_URL || '').trim().replace(/\/+$/, '');
-  if (raw) return raw;
-  if (typeof window !== 'undefined') return window.location.origin;
-  return '';
+  return resolveHubOrigin(import.meta.env.VITE_WS_URL);
 })();
 
 export function useWiseRavenAiSync(handlers) {

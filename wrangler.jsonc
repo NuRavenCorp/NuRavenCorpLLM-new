@@ -8,13 +8,17 @@
     {
       "pattern": "gideon.wiserraven.org/*",
       "zone_name": "wiserraven.org"
+    },
+    {
+      "pattern": "wise-ravens.com/*",
+      "zone_name": "wise-ravens.com"
     }
   ],
   "vars": {
     "API_ORIGIN": "https://api.wiseravenshare.com"
   },
   "assets": {
-    "directory": "nuravencorpllm.client/dist",
+    "directory": "frontend/dist",
     "binding": "ASSETS",
     "run_worker_first": true,
     "not_found_handling": "single-page-application"

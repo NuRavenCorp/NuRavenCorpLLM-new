@@ -1,0 +1,20 @@
+{
+  "total": 6000,
+  "train_count": 5700,
+  "val_count": 300,
+  "val_split": 0.05,
+  "tools": [
+    "create_social_post",
+    "post_comment",
+    "create_repost",
+    "send_direct_message",
+    "fetch_unread_notifications",
+    "get_post_partials",
+    "get_recent_chat",
+    "queue_karaoke_job",
+    "approve_action",
+    "reject_action"
+  ],
+  "brain_region": "prefrontal_cortex",
+  "brain_function": "agent_orchestration"
+}

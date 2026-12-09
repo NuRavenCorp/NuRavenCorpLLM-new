@@ -1,0 +1,13 @@
+{
+  "base_model_id": "Qwen/Qwen2.5-Coder-7B-Instruct",
+  "adapter_dir": "G:\\NuRavenCorpLLM\\qwen-agent-wiseravenshare",
+  "output_dir": "G:\\NuRavenCorpLLM\\merged-wrs-agent",
+  "eval_report": "eval/reports/eval-wrs-agent-compare-20261201-071319.json",
+  "eval_summary": {
+    "baseline_name_match_rate": 0.125,
+    "adapter_name_match_rate": 0.625,
+    "adapter_keyword_recall": 0.875,
+    "verdict": "ADAPTER_WINS"
+  },
+  "merge_notes": "To serve via Ollama: convert to GGUF with llama.cpp convert-hf-to-gguf.py then `ollama create wrs-agent -f Modelfile` where Modelfile points to the GGUF."
+}

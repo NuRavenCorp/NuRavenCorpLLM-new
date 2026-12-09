@@ -1,7 +1,8 @@
 import authService from '../services/authService';
+import { resolveApiBase } from './runtimeUrls';
 
 const TOKEN_KEY = 'token';
-const API = String(import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+const API = resolveApiBase(import.meta.env.VITE_API_URL, '').replace(/\/+$/, '');
 const toApiUrl = (path) => {
   const normalized = path.startsWith('/') ? path : `/${path}`;
   return API ? `${API}${normalized}` : normalized;
