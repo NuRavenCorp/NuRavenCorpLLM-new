@@ -1,6 +1,8 @@
 const API_PATH_PREFIXES = ["/api", "/assistant", "/hubs", "/agent", "/v1"];
 const LEGACY_AI_COMMAND_PATH = "/ai";
 const AI_COMMAND_UPSTREAM_PATH = "/api/ai/command";
+const AI_COMMAND_PATH = "/api/ai/command";
+const RAVEN_ASSISTANT_CHAT_UPSTREAM_PATH = "/api/raven-assistant/chat";
 
 function isApiRequest(pathname: string): boolean {
     return API_PATH_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
@@ -17,6 +19,10 @@ function isPreflightRequest(method: string): boolean {
 function resolveUpstreamPath(pathname: string, method: string): string {
     if (isLegacyAiCommandRequest(pathname, method)) {
         return AI_COMMAND_UPSTREAM_PATH;
+    }
+
+    if (pathname === AI_COMMAND_PATH && method.toUpperCase() === "POST") {
+        return RAVEN_ASSISTANT_CHAT_UPSTREAM_PATH;
     }
 
     return pathname;
@@ -37,6 +43,34 @@ export default {
 
             const upstreamPath = resolveUpstreamPath(url.pathname, request.method);
             const upstream = `${normalizeOrigin(env.API_ORIGIN)}${upstreamPath}${url.search}`;
+
+            if (upstreamPath === RAVEN_ASSISTANT_CHAT_UPSTREAM_PATH && request.method.toUpperCase() === "POST") {
+                const cloned = request.clone();
+                let prompt = "";
+                try {
+                    const payload = await cloned.json();
+                    if (payload && typeof payload === "object") {
+                        prompt = String((payload as Record<string, unknown>).prompt ?? (payload as Record<string, unknown>).message ?? "").trim();
+                    }
+                } catch {
+                    prompt = "";
+                }
+
+                const headers = new Headers(request.headers);
+                headers.set("content-type", "application/json");
+                const transformedBody = JSON.stringify({
+                    Message: prompt,
+                    ConversationId: null,
+                    History: []
+                });
+
+                return fetch(new Request(upstream, {
+                    method: "POST",
+                    headers,
+                    body: transformedBody
+                }));
+            }
+
             return fetch(new Request(upstream, request));
         }
 
