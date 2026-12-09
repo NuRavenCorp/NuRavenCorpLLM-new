@@ -1,4 +1,4 @@
-const API_PATH_PREFIXES = ["/api", "/hubs", "/agent", "/v1"];
+const API_PATH_PREFIXES = ["/api", "/assistant", "/hubs", "/agent", "/v1"];
 const LEGACY_AI_COMMAND_PATH = "/ai";
 const AI_COMMAND_UPSTREAM_PATH = "/api/ai/command";
 

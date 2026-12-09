@@ -1,14 +1,10 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "gideon-ui",
+  "name": "nuravencorpllm",
   "main": "cloudflare/gideon-ui/src/index.ts",
   "compatibility_date": "2026-12-07",
   "compatibility_flags": ["nodejs_compat"],
   "routes": [
-    {
-      "pattern": "gideon.wiserraven.org/*",
-      "zone_name": "wiserraven.org"
-    },
     {
       "pattern": "wise-ravens.com/*",
       "zone_name": "wise-ravens.com"
