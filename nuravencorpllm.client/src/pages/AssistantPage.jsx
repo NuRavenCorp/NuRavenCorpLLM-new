@@ -1,7 +1,7 @@
 ﻿// src/pages/AssistantPage.jsx
 import React, { useEffect, useState } from 'react';
 import { MainLayout } from '../components/common/Layout/MainLayout';
-import { AssistantChatPanel } from '../components/assistant/AssistantChatPanel';
+import { VoiceChatPanel } from '../components/VoiceChatPanel';
 import { assistantService } from '../services/assistantservice';
 import { FiPlus, FiMessageSquare } from 'react-icons/fi';
 
@@ -75,7 +75,7 @@ export default function AssistantPage() {
 
                 <main className="col-span-9">
                     {activeId
-                        ? <AssistantChatPanel conversationId={activeId} />
+                        ? <VoiceChatPanel conversationId={activeId} />
                         : <p className="text-gray-400">Start a new conversation.</p>}
                 </main>
             </div>
