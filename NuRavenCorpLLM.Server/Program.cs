@@ -248,6 +248,8 @@ app.UseAuthorization();
 app.MapControllers();
 app.MapHub<AssistantHub>("/hubs/assistant");
 app.MapHub<AiDataHub>("/hubs/ai-data");
+app.MapHub<MediaHub>("/hubs/media");
+app.MapHub<AiControlHub>("/hubs/ai-control");
 
 app.MapFallbackToFile("/index.html");
 
