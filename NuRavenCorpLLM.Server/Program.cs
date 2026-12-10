@@ -72,18 +72,31 @@ builder.Services.AddCors(options =>
     options.AddPolicy("FrontendDev", policy =>
     {
         var configuredOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
-        if (configuredOrigins.Length > 0)
+        var defaultOrigins = new[]
         {
-            policy
-                .WithOrigins(configuredOrigins)
-                .AllowAnyHeader()
-                .AllowAnyMethod()
-                .AllowCredentials();
-            return;
-        }
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "https://wise-ravens.com",
+            "https://www.wise-ravens.com",
+            "https://wiserraven.com",
+            "https://www.wiserraven.com",
+            "https://api.wiserraven.com",
+            "https://wiseravenshare.com",
+            "https://www.wiseravenshare.com",
+            "https://voterallianceus.com",
+            "https://www.voterallianceus.com",
+            "https://wiseravenstream.com",
+            "https://www.wiseravenstream.com"
+        };
+        var allowedOrigins = configuredOrigins
+            .Concat(defaultOrigins)
+            .Select(o => o?.Trim())
+            .Where(o => !string.IsNullOrWhiteSpace(o))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 
         policy
-            .WithOrigins("http://localhost:5173", "http://127.0.0.1:5173")
+            .WithOrigins(allowedOrigins)
             .AllowAnyHeader()
             .AllowAnyMethod()
             .AllowCredentials();
