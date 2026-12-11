@@ -7,10 +7,22 @@ const USER_KEY  = 'authUser';
 const authService = {
   async login(email, password) {
     const data = await api.post('/auth/login', { email, password });
-    const token = data.token ?? data.Token;
+    const token =
+      data?.token ??
+      data?.Token ??
+      data?.accessToken ??
+      data?.AccessToken ??
+      data?.jwtToken;
+
     if (!token) throw new Error('No token returned from server.');
+
+    const user = data?.user ?? {
+      email: data?.email ?? email,
+      name: data?.name ?? data?.displayName ?? email?.split('@')?.[0] ?? 'User'
+    };
+
     localStorage.setItem(TOKEN_KEY, token);
-    localStorage.setItem(USER_KEY, JSON.stringify(data.user ?? { email }));
+    localStorage.setItem(USER_KEY, JSON.stringify(user));
     return data;
   },
 
