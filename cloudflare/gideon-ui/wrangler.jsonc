@@ -12,22 +12,22 @@
   },
   "routes": [
     {
-      "pattern": "gideon.wiseraven.org/*",
-      "zone_name": "wiseraven.org"
+      "pattern": "gideon.wiserraven.org/*",
+      "zone_name": "wiserraven.org"
     }
   ],
   "vars": {
-    "API_ORIGIN": "https://nuravencorpllm-api-wiserraven.ondigitalocean.app"
+    "API_ORIGIN": "https://api.wiserraven.com"
   },
   "env": {
     "production": {
       "vars": {
-        "API_ORIGIN": "https://nuravencorpllm-api-wiserraven.ondigitalocean.app"
+        "API_ORIGIN": "https://api.wiserraven.com"
       },
       "routes": [
         {
-          "pattern": "gideon.wiseraven.org/*",
-          "zone_name": "wiseraven.org"
+          "pattern": "gideon.wiserraven.org/*",
+          "zone_name": "wiserraven.org"
         }
       ]
     }
