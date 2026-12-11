@@ -3,6 +3,33 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import * as signalR from '@microsoft/signalr';
 import { assistantService } from '../services/assistantService';
 
+function isLoopbackHost(hostname) {
+    const host = String(hostname || '').toLowerCase();
+    return host === 'localhost'
+        || host === '127.0.0.1'
+        || host === '::1'
+        || host.startsWith('127.');
+}
+
+function getWsBase() {
+    const raw = String(import.meta.env.VITE_WS_URL || '').trim().replace(/\/+$/, '');
+    if (!raw) return '';
+
+    if (typeof window !== 'undefined') {
+        try {
+            const parsed = new URL(raw, window.location.origin);
+            if (!isLoopbackHost(window.location.hostname) && isLoopbackHost(parsed.hostname)) {
+                return '';
+            }
+            return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+        } catch {
+            return '';
+        }
+    }
+
+    return raw;
+}
+
 export function useAssistant(conversationId) {
     const [messages, setMessages] = useState([]);
     const [streamingText, setStreamingText] = useState('');
@@ -10,11 +37,15 @@ export function useAssistant(conversationId) {
     const connRef = useRef(null);
 
     useEffect(() => {
+        const wsBase = getWsBase();
+        const hubUrl = wsBase ? `${wsBase}/hubs/assistant` : '/hubs/assistant';
         const conn = new signalR.HubConnectionBuilder()
-            .withUrl(`${import.meta.env.VITE_WS_URL}/hubs/assistant`, {
-                accessTokenFactory: () => localStorage.getItem('accessToken') || ''
+            .withUrl(hubUrl, {
+                accessTokenFactory: () => localStorage.getItem('accessToken') || '',
+                withCredentials: false
             })
-            .withAutomaticReconnect()
+            .withAutomaticReconnect([0, 2_000, 5_000, 10_000, 30_000])
+            .configureLogging(signalR.LogLevel.Warning)
             .build();
 
         conn.on('chunk', (evt) => {

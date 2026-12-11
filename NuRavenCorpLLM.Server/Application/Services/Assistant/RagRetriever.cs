@@ -23,13 +23,25 @@ public class RagRetriever : IRagRetriever
     public async Task<IReadOnlyList<RagHit>> RetrieveAsync(
         string query, int topK, double minScore, CancellationToken ct = default)
     {
+        if (topK <= 0 || string.IsNullOrWhiteSpace(query))
+        {
+            return Array.Empty<RagHit>();
+        }
+
         var key = $"rag:{query.GetHashCode()}:{topK}";
         if (_cache.TryGetValue(key, out IReadOnlyList<RagHit>? cached)) return cached!;
 
-        var embedding = await _embeddings.EmbedAsync(query, ct);
-        var hits = (await _store.SimilaritySearchAsync(embedding, topK, minScore, ct)).ToList();
+        try
+        {
+            var embedding = await _embeddings.EmbedAsync(query, ct);
+            var hits = (await _store.SimilaritySearchAsync(embedding, topK, minScore, ct)).ToList();
 
-        _cache.Set(key, hits, TimeSpan.FromMinutes(5));
-        return hits;
+            _cache.Set(key, hits, TimeSpan.FromMinutes(5));
+            return hits;
+        }
+        catch
+        {
+            return Array.Empty<RagHit>();
+        }
     }
 }

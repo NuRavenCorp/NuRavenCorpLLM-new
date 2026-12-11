@@ -2,6 +2,33 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import * as signalR from '@microsoft/signalr';
 import { aiDataService } from '../services/aiDataService';
 
+function isLoopbackHost(hostname) {
+  const host = String(hostname || '').toLowerCase();
+  return host === 'localhost'
+    || host === '127.0.0.1'
+    || host === '::1'
+    || host.startsWith('127.');
+}
+
+function getWsBase() {
+  const raw = String(import.meta.env.VITE_WS_URL || '').trim().replace(/\/+$/, '');
+  if (!raw) return '';
+
+  if (typeof window !== 'undefined') {
+    try {
+      const parsed = new URL(raw, window.location.origin);
+      if (!isLoopbackHost(window.location.hostname) && isLoopbackHost(parsed.hostname)) {
+        return '';
+      }
+      return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+    } catch {
+      return '';
+    }
+  }
+
+  return raw;
+}
+
 export function useAiData() {
   const [events, setEvents] = useState([]);
   const [activeSources, setActiveSources] = useState([]);
@@ -11,11 +38,15 @@ export function useAiData() {
   const connRef = useRef(null);
 
   useEffect(() => {
+    const wsBase = getWsBase();
+    const hubUrl = wsBase ? `${wsBase}/hubs/ai-data` : '/hubs/ai-data';
     const conn = new signalR.HubConnectionBuilder()
-      .withUrl(`${import.meta.env.VITE_WS_URL || ''}/hubs/ai-data`, {
-        accessTokenFactory: () => localStorage.getItem('accessToken') || ''
+      .withUrl(hubUrl, {
+        accessTokenFactory: () => localStorage.getItem('accessToken') || '',
+        withCredentials: false
       })
-      .withAutomaticReconnect()
+      .withAutomaticReconnect([0, 2_000, 5_000, 10_000, 30_000])
+      .configureLogging(signalR.LogLevel.Warning)
       .build();
 
     conn.on('event', (evt) => {

@@ -5,5 +5,6 @@
             "approve": true,
             "matchCommandLine": true
         }
-    }
+    },
+    "cmake.sourceDirectory": "G:/NuRavenCorpLLM/llama/llama.cpp"
 }

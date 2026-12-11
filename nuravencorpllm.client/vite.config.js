@@ -52,6 +52,20 @@ export default defineConfig({
     },
     server: {
         proxy: {
+            '^/api/hubs': {
+                target,
+                secure: false,
+                ws: true
+            },
+            '^/api': {
+                target,
+                secure: false
+            },
+            '^/hubs': {
+                target,
+                secure: false,
+                ws: true
+            },
             '^/weatherforecast': {
                 target,
                 secure: false

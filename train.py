@@ -1,6 +1,8 @@
 import gc
 import os
 import subprocess
+import argparse
+from pathlib import Path
 
 import torch
 from datasets import load_dataset
@@ -66,6 +68,40 @@ print("Configuring environment for legacy 8GB hardware architecture...")
 
 os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
 os.environ["ACCELERATE_USE_FSDP"] = "false"
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Train or resume the NuRaven scratch GPT model.")
+    parser.add_argument("--output-dir", default="./quadro_fineweb_output", help="Training output/checkpoint directory")
+    parser.add_argument("--max-steps", type=int, default=1500, help="Total training steps target")
+    parser.add_argument(
+        "--resume",
+        choices=["auto", "never"],
+        default="auto",
+        help="Checkpoint resume behavior. 'auto' resumes latest checkpoint if present.",
+    )
+    return parser.parse_args()
+
+
+def find_latest_checkpoint(output_dir: str) -> str | None:
+    root = Path(output_dir)
+    if not root.exists():
+        return None
+
+    latest = None
+    latest_step = -1
+    for path in root.glob("checkpoint-*"):
+        if not path.is_dir():
+            continue
+        parts = path.name.split("-", 1)
+        if len(parts) != 2 or not parts[1].isdigit():
+            continue
+        step = int(parts[1])
+        if step > latest_step:
+            latest_step = step
+            latest = path
+
+    return str(latest) if latest is not None else None
 
 
 # ============================================================
@@ -141,9 +177,10 @@ torch.cuda.empty_cache()
 # ============================================================
 # 6. Training arguments for legacy 8GB hardware
 # ============================================================
+cli_args = parse_args()
 training_args = TrainingArguments(
-    output_dir="./quadro_fineweb_output",
-    max_steps=1500,
+    output_dir=cli_args.output_dir,
+    max_steps=cli_args.max_steps,
     per_device_train_batch_size=1,
     gradient_accumulation_steps=32,
     learning_rate=4e-4,
@@ -172,9 +209,16 @@ trainer = Trainer(
 )
 
 print("Starting training process. Monitor host window memory carefully.")
-trainer.train()
+resume_checkpoint = None
+if cli_args.resume == "auto":
+    resume_checkpoint = find_latest_checkpoint(cli_args.output_dir)
+    if resume_checkpoint is not None:
+        print(f"Resuming from checkpoint: {resume_checkpoint}")
+
+trainer.train(resume_from_checkpoint=resume_checkpoint)
 
 # Optional: persist final model + tokenizer
-trainer.save_model("./quadro_fineweb_output/final")
-tokenizer.save_pretrained("./quadro_fineweb_output/final")
-print("Training complete. Final model saved to ./quadro_fineweb_output/final")
+final_dir = Path(cli_args.output_dir) / "final"
+trainer.save_model(str(final_dir))
+tokenizer.save_pretrained(str(final_dir))
+print(f"Training complete. Final model saved to {final_dir}")
