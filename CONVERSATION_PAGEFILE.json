@@ -1,0 +1,51 @@
+{
+  "name": "Wise Ravens UI Conversation Pagefile",
+  "scope": {
+    "channel": "wise-ravens.com",
+    "source": "web-ui",
+    "feature": "assistant-conversations"
+  },
+  "purpose": "Short-term memory for conversations from the wise-ravens.com UI",
+  "version": "1.1",
+  "updatedAt": null,
+  "retentionPolicy": {
+    "maxSessions": 50,
+    "maxTurnsPerSession": 40,
+    "ttlHours": 24
+  },
+  "sbSchema": {
+    "description": "Session buffer schema for wise-ravens.com UI conversation memory",
+    "primaryKey": "sessionId",
+    "indexes": [
+      "conversationId",
+      "userId",
+      "lastActivityAt"
+    ]
+  },
+  "sessionSchema": {
+    "sessionId": "guid",
+    "browserSessionId": "string-or-null",
+    "tabId": "string-or-null",
+    "conversationId": "guid",
+    "userId": "guid-or-null",
+    "startedAt": "iso-8601",
+    "lastActivityAt": "iso-8601",
+    "status": "active|idle|expired|closed",
+    "turns": [
+      {
+        "turnId": "guid-or-local-id",
+        "timestamp": "iso-8601",
+        "role": "User|Assistant|System|Tool",
+        "content": "string",
+        "tokenUsage": {
+          "promptTokens": "number-or-null",
+          "completionTokens": "number-or-null",
+          "totalTokens": "number-or-null"
+        },
+        "latencyMs": "number-or-null",
+        "metadata": {}
+      }
+    ]
+  },
+  "sessions": []
+}
