@@ -31,6 +31,12 @@ export default function WiseRavenAiController({
   const [audioUrl, setAudioUrl] = useState('');
   const [audioError, setAudioError] = useState('');
 
+  const isHtmlResponse = (value) => {
+    if (typeof value !== 'string') return false;
+    const text = value.trim().toLowerCase();
+    return text.startsWith('<!doctype') || text.startsWith('<html');
+  };
+
   // ── Existing media-hub sync (unchanged) ────────────────────────────────────
   const handlers = useMemo(() => ({
     onKaraoke: onKaraokeCommand,
@@ -126,6 +132,9 @@ export default function WiseRavenAiController({
         url: craftUrl.trim(),
         payload
       });
+      if (isHtmlResponse(result)) {
+        throw new Error('non-json');
+      }
       setReply(typeof result === 'string' ? result : JSON.stringify(result));
     } catch {
       await sendCommand(`Craft API integration: ${craftMethod} ${craftUrl} payload=${JSON.stringify(payload)}`);
@@ -146,6 +155,9 @@ export default function WiseRavenAiController({
         source: learningSource || siteName,
         input: learningInput.trim()
       });
+      if (isHtmlResponse(result)) {
+        throw new Error('non-json');
+      }
       setReply(typeof result === 'string' ? result : JSON.stringify(result));
     } catch {
       await sendCommand(`Learning input from ${learningSource || siteName}: ${learningInput}`);
@@ -162,6 +174,9 @@ export default function WiseRavenAiController({
     setIsSending(true);
     try {
       const result = await api.get(`/ai-data/analytics?metric=${encodeURIComponent(analyticsMetric)}&from=${analyticsFrom}&to=${analyticsTo}`);
+      if (isHtmlResponse(result)) {
+        throw new Error('non-json');
+      }
       setReply(typeof result === 'string' ? result : JSON.stringify(result));
     } catch {
       await sendCommand(`Analytics query: metric=${analyticsMetric}, from=${analyticsFrom}, to=${analyticsTo}`);
@@ -177,6 +192,9 @@ export default function WiseRavenAiController({
         api.get('/governance/status'),
         api.get('/clients/list')
       ]);
+      if (isHtmlResponse(governance) || isHtmlResponse(clients)) {
+        throw new Error('non-json');
+      }
       setGovernanceData(governance);
       setClientsData(clients);
       setReply('Governance and clients loaded.');
@@ -198,6 +216,9 @@ export default function WiseRavenAiController({
     setIsSending(true);
     try {
       const result = await api.post('/stream/audio/analyze', { url: audioUrl.trim() });
+      if (isHtmlResponse(result)) {
+        throw new Error('non-json');
+      }
       setReply(typeof result === 'string' ? result : JSON.stringify(result));
     } catch {
       await sendCommand(`Analyze stream audio URL: ${audioUrl}. Explain clarity and usability.`);
