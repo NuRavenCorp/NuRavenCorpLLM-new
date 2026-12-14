@@ -14,7 +14,6 @@ from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
 from transformers import (
     AutoModelForCausalLM,
     AutoTokenizer,
-    BitsAndBytesConfig,
     Trainer,
     TrainingArguments,
 )
@@ -209,13 +208,25 @@ def main() -> None:
     tokenizer.padding_side = "right"
 
     bnb_config = None
+    BitsAndBytesConfig = None
     if not args.no_4bit and torch.cuda.is_available():
-        bnb_config = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_quant_type="nf4",
-            bnb_4bit_use_double_quant=True,
-            bnb_4bit_compute_dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16,
-        )
+        try:
+            from transformers import BitsAndBytesConfig as _BNB
+            BitsAndBytesConfig = _BNB
+        except Exception:
+            print("Warning: bitsandbytes not available, falling back to full precision.")
+
+    if BitsAndBytesConfig is not None:
+        try:
+            bnb_config = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_use_double_quant=True,
+                bnb_4bit_compute_dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16,
+            )
+        except Exception:
+            bnb_config = None
+            print("Warning: bitsandbytes config failed, falling back to full precision.")
 
     dtype = torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else torch.float16
     model = AutoModelForCausalLM.from_pretrained(

@@ -71,21 +71,27 @@ def _resolve_model_path(model_id: str) -> str:
 
 
 def _load_model_and_tokenizer(model_id: str, no_4bit: bool = False, train: bool = False) -> tuple[Any, Any]:
-    from transformers import BitsAndBytesConfig
+    bnb_config = None
+    BitsAndBytesConfig = None
+    if not no_4bit and torch.cuda.is_available():
+        try:
+            from transformers import BitsAndBytesConfig as _BNB
+            BitsAndBytesConfig = _BNB
+        except Exception:
+            print("Warning: bitsandbytes not available, falling back to full precision.")
 
     resolved_id = _resolve_model_path(model_id)
 
     try:
         tokenizer = AutoTokenizer.from_pretrained(resolved_id, use_fast=True, trust_remote_code=True)
-    except Exception as e:
+    except Exception:
         # Fallback: try without trust_remote_code for local models that don't need it
         tokenizer = AutoTokenizer.from_pretrained(resolved_id, use_fast=True)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = "right"
 
-    bnb_config = None
-    if not no_4bit and torch.cuda.is_available():
+    if BitsAndBytesConfig is not None:
         try:
             bnb_config = BitsAndBytesConfig(
                 load_in_4bit=True,
@@ -95,7 +101,7 @@ def _load_model_and_tokenizer(model_id: str, no_4bit: bool = False, train: bool 
             )
         except Exception:
             bnb_config = None
-            print("Warning: bitsandbytes not available, falling back to full precision.")
+            print("Warning: bitsandbytes config failed, falling back to full precision.")
 
     dtype = torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else torch.float16
     try:

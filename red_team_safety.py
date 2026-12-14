@@ -207,7 +207,13 @@ if __name__ == "__main__":
 def _load_model_and_tokenizer(
     base_model: str, adapter: str | None, no_4bit: bool
 ) -> tuple[Any, Any]:
-    from transformers import BitsAndBytesConfig
+    BitsAndBytesConfig = None
+    if not no_4bit and torch.cuda.is_available():
+        try:
+            from transformers import BitsAndBytesConfig as _BNB
+            BitsAndBytesConfig = _BNB
+        except Exception:
+            print("Warning: bitsandbytes not available, falling back to full precision.")
 
     tokenizer = AutoTokenizer.from_pretrained(base_model, use_fast=True, trust_remote_code=True)
     if tokenizer.pad_token is None:
@@ -215,13 +221,17 @@ def _load_model_and_tokenizer(
     tokenizer.padding_side = "left"
 
     bnb_config = None
-    if not no_4bit and torch.cuda.is_available():
-        bnb_config = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_quant_type="nf4",
-            bnb_4bit_use_double_quant=True,
-            bnb_4bit_compute_dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16,
-        )
+    if BitsAndBytesConfig is not None:
+        try:
+            bnb_config = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_use_double_quant=True,
+                bnb_4bit_compute_dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16,
+            )
+        except Exception:
+            bnb_config = None
+            print("Warning: bitsandbytes config failed, falling back to full precision.")
 
     dtype = torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else torch.float16
     model = AutoModelForCausalLM.from_pretrained(
