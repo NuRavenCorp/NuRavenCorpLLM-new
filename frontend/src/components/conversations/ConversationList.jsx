@@ -13,7 +13,8 @@ export function ConversationList({ activeId, onSelect, onCreate }) {
     (async () => {
       try {
         const { data } = await api.get(`${endpoints.conversations}?limit=50`);
-        setItems(data);
+        const rows = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
+        setItems(rows);
       } catch {
         setItems([]);
       } finally {
@@ -21,6 +22,12 @@ export function ConversationList({ activeId, onSelect, onCreate }) {
       }
     })();
   }, []);
+
+  useEffect(() => {
+    if (!activeId && items.length > 0) {
+      onSelect(items[0].id);
+    }
+  }, [activeId, items, onSelect]);
 
   if (loading) return <Loader />;
 

@@ -14,6 +14,7 @@ import { FiPlus, FiUsers, FiKey, FiCopy, FiTrash2, FiActivity } from 'react-icon
 export default function ClientsPage() {
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [selected, setSelected] = useState(null);
   const [keys, setKeys] = useState([]);
@@ -22,17 +23,29 @@ export default function ClientsPage() {
 
   const load = async () => {
     setLoading(true);
+    setError('');
     try {
       const { data } = await api.get(endpoints.clients);
-      setClients(data);
+      const rows = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
+      setClients(rows);
+    } catch (e) {
+      setClients([]);
+      setError(readableError(e, 'Clients endpoint unavailable. Set API routes for /api/clients.'));
     } finally { setLoading(false); }
   };
 
   useEffect(() => { load(); }, []);
 
   const loadKeys = async (clientId) => {
-    const { data } = await api.get(`${endpoints.clients}/${clientId}/keys`);
-    setKeys(data);
+    try {
+      const { data } = await api.get(`${endpoints.clients}/${clientId}/keys`);
+      const rows = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
+      setKeys(rows);
+      setError('');
+    } catch (e) {
+      setKeys([]);
+      setError(readableError(e, 'Client keys endpoint unavailable.'));
+    }
   };
 
   const openClient = (c) => {
@@ -42,26 +55,38 @@ export default function ClientsPage() {
 
   const create = async () => {
     if (!form.name.trim()) return;
-    const { data } = await api.post(endpoints.clients, form);
-    setModalOpen(false);
-    setForm({ name: '', description: '', contactEmail: '' });
-    load();
-    openClient(data);
+    try {
+      const { data } = await api.post(endpoints.clients, form);
+      setModalOpen(false);
+      setForm({ name: '', description: '', contactEmail: '' });
+      load();
+      openClient(data);
+    } catch (e) {
+      setError(readableError(e, 'Failed to create client.'));
+    }
   };
 
   const issueKey = async () => {
     if (!selected) return;
-    const { data } = await api.post(`${endpoints.clients}/${selected.id}/keys`, {
-      label: 'Default',
-    });
-    setNewKey(data.plaintextKey || data.key);
-    loadKeys(selected.id);
+    try {
+      const { data } = await api.post(`${endpoints.clients}/${selected.id}/keys`, {
+        label: 'Default',
+      });
+      setNewKey(data.plaintextKey || data.key);
+      loadKeys(selected.id);
+    } catch (e) {
+      setError(readableError(e, 'Failed to issue API key.'));
+    }
   };
 
   const revokeKey = async (keyId) => {
     if (!confirm('Revoke this API key? This cannot be undone.')) return;
-    await api.delete(`${endpoints.clients}/${selected.id}/keys/${keyId}`);
-    loadKeys(selected.id);
+    try {
+      await api.delete(`${endpoints.clients}/${selected.id}/keys/${keyId}`);
+      loadKeys(selected.id);
+    } catch (e) {
+      setError(readableError(e, 'Failed to revoke API key.'));
+    }
   };
 
   const copy = (text) => {
@@ -76,6 +101,11 @@ export default function ClientsPage() {
       subtitle="API consumers, keys, and event streams"
       action={<Button icon={<FiPlus />} onClick={() => setModalOpen(true)}>New client</Button>}
     >
+      {error && (
+        <Card style={{ marginBottom: 16, borderColor: 'var(--danger)', background: 'rgba(239,68,68,0.08)' }}>
+          <div style={{ fontSize: 13, color: 'var(--danger)' }}>{error}</div>
+        </Card>
+      )}
       <div style={{ display: 'grid', gridTemplateColumns: selected ? '1fr 1.2fr' : '1fr', gap: 20 }}>
         <div className="grid-auto">
           {clients.length === 0 && (
@@ -211,25 +241,37 @@ export default function ClientsPage() {
 
 function ClientEventStream({ clientId }) {
   const [events, setEvents] = useState([]);
+  const [status, setStatus] = useState('Connecting...');
 
   useEffect(() => {
     let conn;
+    let active = true;
     (async () => {
-      const { createConnection } = await import('../lib/signalr');
-      conn = createConnection('clients');
-      conn.on('event', (e) => {
-        if (e.clientId === clientId || !e.clientId) {
-          setEvents((prev) => [e, ...prev].slice(0, 20));
+      try {
+        const { createConnection } = await import('../lib/signalr');
+        conn = createConnection('clients');
+        conn.on('event', (e) => {
+          if (e.clientId === clientId || !e.clientId) {
+            setEvents((prev) => [e, ...prev].slice(0, 20));
+          }
+        });
+        await conn.start();
+        await conn.invoke('SubscribeClient', clientId);
+        if (active) setStatus('Live');
+      } catch {
+        if (active) {
+          setStatus('Unavailable');
         }
-      });
-      await conn.start();
-      conn.invoke('SubscribeClient', clientId).catch(() => {});
+      }
     })();
-    return () => { if (conn) conn.stop(); };
+    return () => {
+      active = false;
+      if (conn) conn.stop();
+    };
   }, [clientId]);
 
   if (events.length === 0) {
-    return <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>No recent events</p>;
+    return <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>{status === 'Unavailable' ? 'Event stream unavailable for this environment.' : 'No recent events'}</p>;
   }
 
   return (
@@ -245,4 +287,13 @@ function ClientEventStream({ clientId }) {
       ))}
     </div>
   );
+}
+
+function readableError(error, fallback) {
+  const message = error?.response?.data?.message || error?.response?.data?.title || error?.message;
+  if (!message) return fallback;
+  if (typeof message === 'string' && message.trim().toLowerCase().startsWith('<!doctype')) {
+    return fallback;
+  }
+  return message;
 }

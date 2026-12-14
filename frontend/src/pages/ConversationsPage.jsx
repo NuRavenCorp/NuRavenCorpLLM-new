@@ -21,6 +21,23 @@ export default function ConversationsPage() {
     if (done?.message) setMessages((m) => [...m, done.message]);
   }, [done]);
 
+  React.useEffect(() => {
+    if (!activeId) {
+      setMessages([]);
+      return;
+    }
+
+    (async () => {
+      try {
+        const { data } = await api.get(`${endpoints.conversations}/${activeId}/messages`);
+        const rows = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
+        setMessages(rows);
+      } catch {
+        setMessages([]);
+      }
+    })();
+  }, [activeId]);
+
   const createConversation = async () => {
     try {
       const { data } = await api.post(endpoints.conversations, { title: 'New conversation', persona });

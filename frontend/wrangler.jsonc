@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "nuravencorpllm-new",
+  "main": "cloudflare-worker.js",
+  "compatibility_date": "2026-12-03",
+  "assets": {
+    "directory": "dist",
+    "binding": "ASSETS"
+  },
+  "routes": [
+    "wise-ravens.com/*",
+    "wise-ravens.online/*",
+    "wiserraven.com/*",
+    "www.wiserraven.com/*"
+  ],
+  "vars": {
+    "DEXTER_PREFIX": "dDexter"
+  },
+  "r2_buckets": [
+    {
+      "binding": "DEXTER_BUCKET",
+      "bucket_name": "wrs-007-1space"
+    }
+  ]
+}
