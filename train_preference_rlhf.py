@@ -152,7 +152,7 @@ def main() -> None:
     args = parse_args()
     torch.manual_seed(args.seed)
 
-    tokenizer = AutoTokenizer.from_pretrained(args.model_id, use_fast=True)
+    tokenizer = AutoTokenizer.from_pretrained(args.model_id, use_fast=True, trust_remote_code=True)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = "left"
@@ -172,6 +172,7 @@ def main() -> None:
         quantization_config=bnb_config,
         torch_dtype=dtype if bnb_config is None else None,
         device_map="auto" if torch.cuda.is_available() else None,
+        trust_remote_code=True,
     )
     model.config.use_cache = False
 
@@ -180,6 +181,7 @@ def main() -> None:
         quantization_config=bnb_config,
         torch_dtype=dtype if bnb_config is None else None,
         device_map="auto" if torch.cuda.is_available() else None,
+        trust_remote_code=True,
     )
     ref_model.config.use_cache = False
     ref_model.eval()
@@ -192,6 +194,7 @@ def main() -> None:
             quantization_config=bnb_config,
             torch_dtype=dtype if bnb_config is None else None,
             device_map="auto" if torch.cuda.is_available() else None,
+            trust_remote_code=True,
         )
     else:
         reward_model = model

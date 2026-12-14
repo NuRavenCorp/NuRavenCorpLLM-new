@@ -62,30 +62,58 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def _resolve_model_path(model_id: str) -> str:
+    """Resolve local paths to absolute paths so HF accepts them as model IDs."""
+    p = Path(model_id)
+    if p.exists() or str(model_id).startswith(("./", ".\\")):
+        return str(p.resolve())
+    return model_id
+
+
 def _load_model_and_tokenizer(model_id: str, no_4bit: bool = False, train: bool = False) -> tuple[Any, Any]:
     from transformers import BitsAndBytesConfig
 
-    tokenizer = AutoTokenizer.from_pretrained(model_id, use_fast=True)
+    resolved_id = _resolve_model_path(model_id)
+
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(resolved_id, use_fast=True, trust_remote_code=True)
+    except Exception as e:
+        # Fallback: try without trust_remote_code for local models that don't need it
+        tokenizer = AutoTokenizer.from_pretrained(resolved_id, use_fast=True)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = "right"
 
     bnb_config = None
     if not no_4bit and torch.cuda.is_available():
-        bnb_config = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_quant_type="nf4",
-            bnb_4bit_use_double_quant=True,
-            bnb_4bit_compute_dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16,
-        )
+        try:
+            bnb_config = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_use_double_quant=True,
+                bnb_4bit_compute_dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16,
+            )
+        except Exception:
+            bnb_config = None
+            print("Warning: bitsandbytes not available, falling back to full precision.")
 
     dtype = torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else torch.float16
-    model = AutoModelForCausalLM.from_pretrained(
-        model_id,
-        quantization_config=bnb_config,
-        torch_dtype=dtype if bnb_config is None else None,
-        device_map="auto" if torch.cuda.is_available() else None,
-    )
+    try:
+        model = AutoModelForCausalLM.from_pretrained(
+            resolved_id,
+            quantization_config=bnb_config,
+            torch_dtype=dtype if bnb_config is None else None,
+            device_map="auto" if torch.cuda.is_available() else None,
+            trust_remote_code=True,
+        )
+    except Exception:
+        # Retry without trust_remote_code
+        model = AutoModelForCausalLM.from_pretrained(
+            resolved_id,
+            quantization_config=bnb_config,
+            torch_dtype=dtype if bnb_config is None else None,
+            device_map="auto" if torch.cuda.is_available() else None,
+        )
     if train and bnb_config is not None:
         model = prepare_model_for_kbit_training(model)
     return model, tokenizer

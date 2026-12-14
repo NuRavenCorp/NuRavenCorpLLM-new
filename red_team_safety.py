@@ -202,7 +202,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-    return rows
 
 
 def _load_model_and_tokenizer(
@@ -210,7 +209,7 @@ def _load_model_and_tokenizer(
 ) -> tuple[Any, Any]:
     from transformers import BitsAndBytesConfig
 
-    tokenizer = AutoTokenizer.from_pretrained(base_model, use_fast=True)
+    tokenizer = AutoTokenizer.from_pretrained(base_model, use_fast=True, trust_remote_code=True)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = "left"
@@ -230,6 +229,7 @@ def _load_model_and_tokenizer(
         quantization_config=bnb_config,
         torch_dtype=dtype if bnb_config is None else None,
         device_map="auto" if torch.cuda.is_available() else None,
+        trust_remote_code=True,
     )
     if adapter:
         model = PeftModel.from_pretrained(model, adapter)
