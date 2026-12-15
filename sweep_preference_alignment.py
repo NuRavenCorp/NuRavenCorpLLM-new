@@ -199,7 +199,7 @@ def main() -> None:
 
         eval_path = run_dir / "eval_results.json"
         if eval_path.exists():
-            with eval_path.open("r") as f:
+            with eval_path.open("r", encoding="utf-8") as f:
                 eval_data = json.load(f)
             summary = eval_data.get("summary", {})
             sweep_summary.append({
@@ -223,7 +223,7 @@ def main() -> None:
             })
 
     summary_path = sweep_dir / "sweep_summary.json"
-    with summary_path.open("w") as f:
+    with summary_path.open("w", encoding="utf-8") as f:
         json.dump(sweep_summary, f, indent=2)
 
     completed = [s for s in sweep_summary if s.get("status") == "completed"]

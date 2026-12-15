@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import bnb_compat  # noqa: F401
+
 import argparse
 import json
 import math

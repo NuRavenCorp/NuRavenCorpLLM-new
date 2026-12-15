@@ -1,3 +1,5 @@
+import bnb_compat  # noqa: F401
+
 import gc
 import os
 import subprocess

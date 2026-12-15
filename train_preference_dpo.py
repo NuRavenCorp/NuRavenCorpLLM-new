@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import bnb_compat  # noqa: F401
+
 import argparse
 import json
 import math
@@ -229,29 +231,34 @@ def main() -> None:
             print("Warning: bitsandbytes config failed, falling back to full precision.")
 
     dtype = torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else torch.float16
-    model = AutoModelForCausalLM.from_pretrained(
-        args.model_id,
-        quantization_config=bnb_config,
-        torch_dtype=dtype if bnb_config is None else None,
-        device_map="auto" if torch.cuda.is_available() else None,
-        trust_remote_code=True,
-    )
+
+    def _load_model(model_id: str, quant_cfg, fp_dtype) -> Any:
+        """Load model with 4-bit quant; fall back to full precision on any error."""
+        for use_quant in ([True, False] if quant_cfg is not None else [False]):
+            try:
+                m = AutoModelForCausalLM.from_pretrained(
+                    model_id,
+                    quantization_config=quant_cfg if use_quant else None,
+                    dtype=fp_dtype if not use_quant else None,
+                    device_map="auto" if torch.cuda.is_available() else None,
+                    trust_remote_code=True,
+                )
+                return m, (quant_cfg if use_quant else None)
+            except Exception as exc:
+                print(f"Warning: model load {'with' if use_quant else 'without'} 4-bit failed: {exc}")
+                if not use_quant:
+                    raise
+        raise RuntimeError("Model load failed after all retries.")
+
+    model, bnb_config = _load_model(args.model_id, bnb_config, dtype)
     model.config.use_cache = False
 
     # Reference model: frozen copy of the base model (same weights, no LoRA)
-    ref_model = AutoModelForCausalLM.from_pretrained(
-        args.model_id,
-        quantization_config=bnb_config,
-        torch_dtype=dtype if bnb_config is None else None,
-        device_map="auto" if torch.cuda.is_available() else None,
-        trust_remote_code=True,
-    )
+    ref_model, _ = _load_model(args.model_id, bnb_config, dtype)
     ref_model.config.use_cache = False
     ref_model.eval()
     for param in ref_model.parameters():
         param.requires_grad = False
-
-    if bnb_config is not None:
         model = prepare_model_for_kbit_training(model)
 
     lora_cfg = LoraConfig(

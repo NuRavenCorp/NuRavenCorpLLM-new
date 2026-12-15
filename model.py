@@ -1,3 +1,5 @@
+import bnb_compat  # noqa: F401
+
 import os
 from pathlib import Path
 from threading import Thread
